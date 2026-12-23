@@ -1,0 +1,6 @@
+{
+  "name": "KaraokeBox Studio",
+  "description": "Bảng giao diện thiết kế, chỉnh sửa icon, banner Android TV và thiết lập demo cho ứng dụng Karaoke 2 nguồn (YouTube trực tiếp & Server dữ liệu video).",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
