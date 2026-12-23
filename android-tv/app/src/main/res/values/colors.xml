@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="kbox_bg">#0B0D10</color>
+    <color name="kbox_panel">#13161B</color>
+    <color name="kbox_panel_dark">#090C11</color>
+    <color name="kbox_accent">#D97706</color>
+    <color name="kbox_accent_soft">#2B2014</color>
+    <color name="kbox_youtube">#EF4444</color>
+    <color name="kbox_soundcloud">#F97316</color>
+    <color name="kbox_effect">#A855F7</color>
+    <color name="kbox_text">#F8FAFC</color>
+    <color name="kbox_text_muted">#94A3B8</color>
+    <color name="kbox_danger">#FB7185</color>
+    <color name="kbox_border">#24FFFFFF</color>
+</resources>

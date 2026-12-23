@@ -1,0 +1,363 @@
+<?xml version="1.0" encoding="utf-8"?>
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/rootContainer"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@color/kbox_bg">
+
+    <!-- MAIN 2-COLUMN HOME LAYOUT -->
+    <LinearLayout
+        android:id="@+id/homeLayout"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:orientation="horizontal"
+        android:padding="14dp"
+        android:baselineAligned="false">
+
+        <!-- LEFT COLUMN (Search + List + 4 bottom tabs) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="1.22"
+            android:orientation="vertical"
+            android:paddingEnd="10dp">
+
+            <!-- Search bar with always-visible 3-step X clear/restore button -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:background="@drawable/bg_panel"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="12dp"
+                android:paddingEnd="6dp">
+
+                <EditText
+                    android:id="@+id/etSearch"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@android:color/transparent"
+                    android:hint="@string/search_hint"
+                    android:imeOptions="actionSearch"
+                    android:inputType="text"
+                    android:maxLines="1"
+                    android:text="KARAOKE "
+                    android:textColor="@color/kbox_text"
+                    android:textColorHint="@color/kbox_text_muted"
+                    android:textSize="14sp" />
+
+                <Button
+                    android:id="@+id/btnClearSearch"
+                    android:layout_width="36dp"
+                    android:layout_height="34dp"
+                    android:background="@android:color/transparent"
+                    android:text="X"
+                    android:textColor="@color/kbox_text_muted"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <!-- Songs / Effects List -->
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvCatalog"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_marginTop="10dp"
+                android:layout_marginBottom="10dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_panel"
+                android:clipToPadding="false"
+                android:padding="8dp" />
+
+            <!-- Bottom 4 Source Buttons: KARAOKE | YOUTUBE | SOUNDCLOUD | HIỆU ỨNG -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="46dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnTabKaraoke"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="@string/tab_karaoke"
+                    android:textColor="@color/kbox_text"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnTabYoutube"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="@string/tab_youtube"
+                    android:textColor="@color/kbox_youtube"
+                    android:textSize="12sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnTabSoundCloud"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="6dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="@string/tab_soundcloud"
+                    android:textColor="@color/kbox_soundcloud"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnTabEffects"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="@string/tab_effects"
+                    android:textColor="@color/kbox_effect"
+                    android:textSize="11sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- RIGHT COLUMN (Clean ExoPlayer Viewport + Seek + 6 Buttons + Next Queue) -->
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="match_parent"
+            android:layout_weight="0.78"
+            android:background="@drawable/bg_panel"
+            android:orientation="vertical"
+            android:padding="10dp">
+
+            <!-- Mini 16:9 Live Video Viewport (shared player moved to fullscreen on tap or after 15s) -->
+            <FrameLayout
+                android:id="@+id/miniPlayerSlot"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.44"
+                android:background="#000000"
+                android:clickable="true"
+                android:focusable="true">
+
+                <androidx.media3.ui.PlayerView
+                    android:id="@+id/playerView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    app:resize_mode="fit"
+                    app:surface_type="texture_view"
+                    app:use_controller="false" />
+
+                <!-- Transparent Particle Effect Overlay -->
+                <com.kbox.karaoke.ui.EffectOverlayView
+                    android:id="@+id/effectOverlay"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:clickable="false"
+                    android:focusable="false" />
+
+                <!-- Transient centered OSD for KARAOKE / MUSIC -->
+                <TextView
+                    android:id="@+id/tvVocalOsd"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:background="#CC000000"
+                    android:paddingStart="18dp"
+                    android:paddingTop="6dp"
+                    android:paddingEnd="18dp"
+                    android:paddingBottom="6dp"
+                    android:textColor="@color/kbox_accent"
+                    android:textSize="16sp"
+                    android:textStyle="bold"
+                    android:visibility="gone" />
+
+                <!-- Transient bottom Volume OSD (5% steps) -->
+                <LinearLayout
+                    android:id="@+id/volumeOsd"
+                    android:layout_width="210dp"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginBottom="12dp"
+                    android:background="#D90B0D10"
+                    android:gravity="center_vertical"
+                    android:orientation="horizontal"
+                    android:paddingStart="12dp"
+                    android:paddingTop="8dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="8dp"
+                    android:visibility="gone">
+
+                    <ProgressBar
+                        android:id="@+id/pbVolumeOsd"
+                        style="?android:attr/progressBarStyleHorizontal"
+                        android:layout_width="0dp"
+                        android:layout_height="6dp"
+                        android:layout_weight="1"
+                        android:max="100"
+                        android:progress="80"
+                        android:progressTint="@color/kbox_accent" />
+
+                    <TextView
+                        android:id="@+id/tvVolumeOsd"
+                        android:layout_width="42dp"
+                        android:layout_height="wrap_content"
+                        android:gravity="end"
+                        android:text="80%"
+                        android:textColor="@color/kbox_text"
+                        android:textSize="12sp"
+                        android:textStyle="bold" />
+                </LinearLayout>
+            </FrameLayout>
+
+            <!-- Slim Seek Bar -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center_vertical"
+                android:orientation="horizontal">
+
+                <TextView
+                    android:id="@+id/tvElapsed"
+                    android:layout_width="40dp"
+                    android:layout_height="wrap_content"
+                    android:text="00:00"
+                    android:textColor="@color/kbox_text_muted"
+                    android:textSize="11sp" />
+
+                <SeekBar
+                    android:id="@+id/seekBar"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:progressTint="@color/kbox_accent"
+                    android:thumbTint="@color/kbox_accent" />
+
+                <TextView
+                    android:id="@+id/tvDuration"
+                    android:layout_width="40dp"
+                    android:layout_height="wrap_content"
+                    android:gravity="end"
+                    android:text="00:00"
+                    android:textColor="@color/kbox_text_muted"
+                    android:textSize="11sp" />
+            </LinearLayout>
+
+            <!-- EXACT 6 CONTROL BUTTONS: 1.Phát/Dừng 2.Qua bài 3.Phát lại 4.Lời T1/T2 5.Giảm 6.Tăng -->
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="44dp"
+                android:layout_marginTop="6dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/btnPlayPause"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_accent"
+                    android:text="Dừng"
+                    android:textAllCaps="false"
+                    android:textColor="#FFFFFF"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <Button
+                    android:id="@+id/btnNext"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="Qua bài"
+                    android:textAllCaps="false"
+                    android:textColor="@color/kbox_text"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnReplay"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="Phát lại"
+                    android:textAllCaps="false"
+                    android:textColor="@color/kbox_text"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnVocal"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="Beat T1"
+                    android:textAllCaps="false"
+                    android:textColor="@color/kbox_text"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnVolDown"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_marginEnd="4dp"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="Giảm"
+                    android:textAllCaps="false"
+                    android:textColor="@color/kbox_text"
+                    android:textSize="10sp" />
+
+                <Button
+                    android:id="@+id/btnVolUp"
+                    android:layout_width="0dp"
+                    android:layout_height="match_parent"
+                    android:layout_weight="1"
+                    android:background="@drawable/bg_btn_dark"
+                    android:text="Tăng"
+                    android:textAllCaps="false"
+                    android:textColor="@color/kbox_text"
+                    android:textSize="10sp" />
+            </LinearLayout>
+
+            <!-- Next-up Queue Box -->
+            <TextView
+                android:id="@+id/tvQueueHeader"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:paddingBottom="4dp"
+                android:text="Bài phát tiếp theo (0)"
+                android:textColor="@color/kbox_text"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <androidx.recyclerview.widget.RecyclerView
+                android:id="@+id/rvQueue"
+                android:layout_width="match_parent"
+                android:layout_height="0dp"
+                android:layout_weight="0.56"
+                android:background="@color/kbox_panel_dark"
+                android:padding="4dp" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- FULLSCREEN 16:9 CONTAINER (hosts live playerView cleanly without reload) -->
+    <FrameLayout
+        android:id="@+id/fullscreenPlayerHost"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone" />
+</FrameLayout>

@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">KBox Karaoke</string>
+    <string name="tab_karaoke">KARAOKE</string>
+    <string name="tab_youtube">YOUTUBE</string>
+    <string name="tab_soundcloud">SOUNDCLOUD</string>
+    <string name="tab_effects">HIỆU ỨNG</string>
+    <string name="queue_title">Bài phát tiếp theo</string>
+    <string name="search_hint">Nhập tên bài hát, ca sĩ...</string>
+</resources>
