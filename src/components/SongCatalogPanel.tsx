@@ -1,39 +1,65 @@
 import {
+  FileUp,
+  Film,
+  Image as ImageIcon,
   ListPlus,
   Pencil,
   Play,
   Plus,
   Search,
   Trash2,
+  Upload,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { BulkImportModal } from './BulkImportModal';
+import { useMemo, useRef, useState } from 'react';
 import {
   formatDuration,
   getInitialsSearch,
   normalizeVietnamese,
 } from '../data/defaults';
 import type {
+  CustomStageMedia,
   DemoSong,
   SourceType,
+  TvBannerItem,
   VocalMode,
   VoiceTone,
   YoutubeCategory,
 } from '../types';
+import { TV_BANNER_PREFIX } from '../utils/localMediaStore';
 
-export type CatalogFilter = 'ALL' | 'SERVER' | 'YOUTUBE' | 'SOUNDCLOUD' | 'LATEST';
+export type CatalogFilter =
+  | 'ALL'
+  | 'SERVER'
+  | 'YOUTUBE'
+  | 'SOUNDCLOUD'
+  | 'LATEST'
+  | 'DEMO'
+  | 'TV_BANNER';
 
 interface SongCatalogPanelProps {
   songs: DemoSong[];
   lastSyncDate: string;
+  serverBaseUrl?: string;
   accentColor: string;
   activeFilter: CatalogFilter;
   onChangeFilter: (f: CatalogFilter) => void;
   onPlaySong: (song: DemoSong) => void;
   onAddToQueue: (song: DemoSong) => void;
   onSaveSong: (song: DemoSong) => void;
+  onBulkImportSongs?: (
+    songs: DemoSong[],
+    mode: 'merge' | 'replace',
+    localFiles?: Record<string, File>
+  ) => void;
   onDeleteSong: (id: string) => void;
   onNotify: (message: string) => void;
+  previewDemoMedia?: CustomStageMedia | null;
+  onSetPreviewDemoMedia?: (media: CustomStageMedia | null, file?: File) => void;
+  tvBanners?: TvBannerItem[];
+  onAddTvBanners?: (items: TvBannerItem[], fileMap?: Record<string, File>) => void;
+  onDeleteTvBanner?: (id: string) => void;
 }
 
 const EMPTY_FORM: DemoSong = {
@@ -63,17 +89,31 @@ export function extractYoutubeId(raw: string): string {
 export function SongCatalogPanel({
   songs,
   lastSyncDate,
+  serverBaseUrl = '',
   accentColor,
   activeFilter,
   onChangeFilter,
   onPlaySong,
   onAddToQueue,
   onSaveSong,
+  onBulkImportSongs,
   onDeleteSong,
   onNotify,
+  previewDemoMedia = null,
+  onSetPreviewDemoMedia,
+  tvBanners = [],
+  onAddTvBanners,
+  onDeleteTvBanner,
 }: SongCatalogPanelProps) {
   const [query, setQuery] = useState('');
   const [editingSong, setEditingSong] = useState<DemoSong | null>(null);
+  const [showBulkImport, setShowBulkImport] = useState(false);
+  const [demoUrlInput, setDemoUrlInput] = useState('');
+  const [demoUrlKind, setDemoUrlKind] = useState<'video' | 'image'>('video');
+  const [bannerTitleInput, setBannerTitleInput] = useState('');
+  const [bannerUrlInput, setBannerUrlInput] = useState('');
+  const demoFileInputRef = useRef<HTMLInputElement>(null);
+  const bannerFileInputRef = useRef<HTMLInputElement>(null);
 
   const filteredSongs = useMemo(() => {
     const q = normalizeVietnamese(query);
@@ -151,6 +191,8 @@ export function SongCatalogPanel({
               { id: 'YOUTUBE', label: `YouTube (${counts.youtube})` },
               { id: 'SOUNDCLOUD', label: `SoundCloud (${counts.soundcloud})` },
               { id: 'LATEST', label: `Mới cập nhật (${counts.latest})` },
+              { id: 'DEMO', label: `Video/Ảnh Demo (${previewDemoMedia ? 1 : 0})` },
+              { id: 'TV_BANNER', label: `Banner TV (${tvBanners.length})` },
             ] as { id: CatalogFilter; label: string }[]
           ).map((tab) => (
             <button
@@ -171,34 +213,321 @@ export function SongCatalogPanel({
           ))}
         </div>
 
-        <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
-          <div className="relative flex-1 sm:w-64">
-            <Search
-              size={14}
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
-            />
-            <input
-              type="text"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              placeholder="Tìm tên, ca sĩ, mã hoặc viết tắt..."
-              className="w-full rounded-lg bg-[#13161B] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 ring-1 ring-white/10 focus:outline-none focus:ring-amber-500"
-            />
-          </div>
+        {activeFilter !== 'DEMO' && activeFilter !== 'TV_BANNER' && (
+          <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
+            <div className="relative flex-1 sm:w-64">
+              <Search
+                size={14}
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
+              />
+              <input
+                type="text"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+                placeholder="Tìm tên, ca sĩ, mã hoặc viết tắt..."
+                className="w-full rounded-lg bg-[#13161B] py-1.5 pl-8 pr-3 text-xs text-white placeholder:text-slate-500 ring-1 ring-white/10 focus:outline-none focus:ring-amber-500"
+              />
+            </div>
 
-          <button
-            type="button"
-            onClick={openNewModal}
-            style={{ backgroundColor: accentColor }}
-            className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap shrink-0"
-          >
-            <Plus size={14} />
-            <span>Thêm bài hát</span>
-          </button>
-        </div>
+            {onBulkImportSongs && (
+              <button
+                type="button"
+                onClick={() => setShowBulkImport(true)}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#13161B] px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-white/12 hover:bg-white/10 hover:text-white whitespace-nowrap shrink-0 transition"
+              >
+                <FileUp size={14} style={{ color: accentColor }} />
+                <span>Import kho video</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={openNewModal}
+              style={{ backgroundColor: accentColor }}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium text-white whitespace-nowrap shrink-0"
+            >
+              <Plus size={14} />
+              <span>Thêm bài hát</span>
+            </button>
+          </div>
+        )}
       </div>
 
-      {/* Data table */}
+      {/* Dedicated DEMO slot: Video or Image played ONLY inside the small preview frame */}
+      {activeFilter === 'DEMO' ? (
+        <div className="grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-4 rounded-xl bg-[#13161B] p-4 sm:p-5 ring-1 ring-white/8">
+          <div className="flex flex-col gap-3">
+            <div>
+              <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                Video / Ảnh Demo (chỉ phát trên khung preview nhỏ)
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Chọn 1 video (MP4/WebM) hoặc hình ảnh (JPG/PNG/WebP/GIF) để chạy lặp trong khung preview nhỏ khi chưa mở bài hát. Không xuất hiện trên màn hình TV.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => demoFileInputRef.current?.click()}
+                style={{ backgroundColor: accentColor }}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap"
+              >
+                <Upload size={14} />
+                <span>Chọn file Video / Ảnh</span>
+              </button>
+              <input
+                ref={demoFileInputRef}
+                type="file"
+                accept="video/*,image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!file || !onSetPreviewDemoMedia) return;
+                  const isImage =
+                    file.type.startsWith('image/') ||
+                    /\.(png|jpe?g|webp|gif)$/i.test(file.name);
+                  const url = URL.createObjectURL(file);
+                  onSetPreviewDemoMedia(
+                    {
+                      kind: isImage ? 'image' : 'video',
+                      mediaUrl: url,
+                      name: file.name,
+                      isStoredLocal: true,
+                    },
+                    file
+                  );
+                }}
+              />
+              {previewDemoMedia && onSetPreviewDemoMedia && (
+                <button
+                  type="button"
+                  onClick={() => onSetPreviewDemoMedia(null)}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/25 whitespace-nowrap"
+                >
+                  <Trash2 size={13} />
+                  <span>Xóa Demo hiện tại</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/8">
+              <input
+                type="url"
+                value={demoUrlInput}
+                onChange={(e) => setDemoUrlInput(e.target.value)}
+                placeholder="Hoặc dán link trực tiếp video / ảnh Demo..."
+                className="min-w-[200px] flex-1 rounded-lg bg-[#0B0D10] px-3 py-2 text-xs text-white placeholder:text-slate-500 ring-1 ring-white/10 focus:outline-none"
+              />
+              <select
+                value={demoUrlKind}
+                onChange={(e) => setDemoUrlKind(e.target.value as 'video' | 'image')}
+                aria-label="Loại file Demo"
+                className="rounded-lg bg-[#0B0D10] px-2.5 py-2 text-xs text-slate-200 ring-1 ring-white/10 focus:outline-none"
+              >
+                <option value="video">Video</option>
+                <option value="image">Hình ảnh</option>
+              </select>
+              <button
+                type="button"
+                disabled={!demoUrlInput.trim()}
+                onClick={() => {
+                  const trimmed = demoUrlInput.trim();
+                  if (!trimmed || !onSetPreviewDemoMedia) return;
+                  const inferredImg =
+                    demoUrlKind === 'image' ||
+                    /\.(png|jpe?g|webp|gif)(\?|$)/i.test(trimmed);
+                  onSetPreviewDemoMedia({
+                    kind: inferredImg ? 'image' : 'video',
+                    mediaUrl: trimmed,
+                    name: trimmed.split('/').pop()?.slice(0, 36) || 'Demo URL',
+                    isStoredLocal: false,
+                  });
+                  setDemoUrlInput('');
+                }}
+                className="rounded-lg bg-white/12 px-3.5 py-2 text-xs font-medium text-white hover:bg-white/20 disabled:opacity-40 whitespace-nowrap"
+              >
+                Lưu link
+              </button>
+            </div>
+          </div>
+
+          <div className="relative aspect-video overflow-hidden rounded-lg bg-[#07080B] ring-1 ring-white/10">
+            {previewDemoMedia?.mediaUrl ? (
+              previewDemoMedia.kind === 'image' ? (
+                <img
+                  src={previewDemoMedia.mediaUrl}
+                  alt={previewDemoMedia.name}
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <video
+                  src={previewDemoMedia.mediaUrl}
+                  autoPlay
+                  loop
+                  muted
+                  playsInline
+                  className="h-full w-full object-cover"
+                />
+              )
+            ) : (
+              <div className="flex h-full w-full flex-col items-center justify-center gap-2 text-slate-500">
+                <Film size={24} />
+                <span className="text-xs">Chưa có Video / Ảnh Demo</span>
+              </div>
+            )}
+            {previewDemoMedia && (
+              <div className="absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/85 to-transparent px-3 pb-2 pt-5">
+                <div className="truncate text-[11px] font-medium text-white">
+                  {previewDemoMedia.kind === 'image' ? 'Ảnh' : 'Video'}: {previewDemoMedia.name}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : activeFilter === 'TV_BANNER' ? (
+        /* Dedicated TV NEW-SONG BANNER section: multiple images shown as slideshow on TV output */
+        <div className="flex flex-col gap-4 rounded-xl bg-[#13161B] p-4 sm:p-5 ring-1 ring-white/8">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                Banner bài nhạc mới (xuất riêng ra màn hình TV)
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                Thêm một hoặc nhiều hình ảnh banner giới thiệu bài hát mới. Màn hình TV sẽ tự động trình chiếu (mỗi 6 giây) khi chưa phát bài karaoke — không trùng với Video Demo khung nhỏ.
+              </p>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => bannerFileInputRef.current?.click()}
+                style={{ backgroundColor: accentColor }}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap"
+              >
+                <Upload size={14} />
+                <span>Tải ảnh Banner (chọn nhiều)</span>
+              </button>
+              <input
+                ref={bannerFileInputRef}
+                type="file"
+                multiple
+                accept="image/png,image/jpeg,image/webp,image/gif"
+                className="hidden"
+                onChange={(e) => {
+                  const files = e.target.files;
+                  if (!files || files.length === 0 || !onAddTvBanners) {
+                    e.target.value = '';
+                    return;
+                  }
+                  const today = new Date().toISOString().slice(0, 10);
+                  const fileMap: Record<string, File> = {};
+                  const newItems: TvBannerItem[] = Array.from(files).map((file, idx) => {
+                    const id = `${TV_BANNER_PREFIX}${Date.now()}_${idx}`;
+                    fileMap[id] = file;
+                    return {
+                      id,
+                      title: file.name.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim(),
+                      mediaUrl: URL.createObjectURL(file),
+                      isStoredLocal: true,
+                      addedAt: today,
+                    };
+                  });
+                  onAddTvBanners(newItems, fileMap);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 rounded-lg bg-[#0B0D10]/80 p-3 ring-1 ring-white/8">
+            <input
+              type="text"
+              value={bannerTitleInput}
+              onChange={(e) => setBannerTitleInput(e.target.value)}
+              placeholder="Tên bài hát / ghi chú banner (tùy chọn)..."
+              className="min-w-[170px] flex-1 rounded-md bg-[#13161B] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 ring-1 ring-white/10 focus:outline-none"
+            />
+            <input
+              type="url"
+              value={bannerUrlInput}
+              onChange={(e) => setBannerUrlInput(e.target.value)}
+              placeholder="Hoặc dán link ảnh banner (.jpg / .png / .webp)..."
+              className="min-w-[200px] flex-[1.5] rounded-md bg-[#13161B] px-2.5 py-1.5 text-xs text-white placeholder:text-slate-500 ring-1 ring-white/10 focus:outline-none"
+            />
+            <button
+              type="button"
+              disabled={!bannerUrlInput.trim()}
+              onClick={() => {
+                const url = bannerUrlInput.trim();
+                if (!url || !onAddTvBanners) return;
+                onAddTvBanners([
+                  {
+                    id: `${TV_BANNER_PREFIX}${Date.now()}`,
+                    title: bannerTitleInput.trim() || 'Banner bài hát mới',
+                    mediaUrl: url,
+                    isStoredLocal: false,
+                    addedAt: new Date().toISOString().slice(0, 10),
+                  },
+                ]);
+                setBannerTitleInput('');
+                setBannerUrlInput('');
+              }}
+              className="rounded-md bg-white/12 px-3 py-1.5 text-xs font-medium text-white hover:bg-white/20 disabled:opacity-40 whitespace-nowrap"
+            >
+              Thêm link ảnh
+            </button>
+          </div>
+
+          {tvBanners.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-white/12 py-12 text-center text-slate-400">
+              <ImageIcon size={26} className="text-slate-500" />
+              <div className="text-xs font-medium text-slate-300">
+                Chưa có hình ảnh banner nào cho màn hình TV
+              </div>
+              <div className="text-[11px] text-slate-500">
+                Bấm “Tải ảnh Banner (chọn nhiều)” để thêm ảnh bài hát mới (tự lưu trong bộ nhớ trình duyệt).
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {tvBanners.map((banner, idx) => (
+                <div
+                  key={banner.id}
+                  className="group relative aspect-video overflow-hidden rounded-lg bg-[#07080B] ring-1 ring-white/10"
+                >
+                  <img
+                    src={banner.mediaUrl}
+                    alt={banner.title}
+                    className="h-full w-full object-cover"
+                  />
+                  <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 bg-gradient-to-t from-black/90 via-black/50 to-transparent px-2.5 pb-2 pt-6">
+                    <div className="min-w-0">
+                      <div className="truncate text-xs font-semibold text-white">
+                        {banner.title}
+                      </div>
+                      <div className="text-[10px] text-slate-300">
+                        Banner #{idx + 1} · {banner.addedAt}
+                      </div>
+                    </div>
+                    {onDeleteTvBanner && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteTvBanner(banner.id)}
+                        aria-label={`Xóa banner ${banner.title}`}
+                        className="rounded-md bg-black/65 p-1.5 text-slate-300 hover:bg-rose-500/85 hover:text-white transition shrink-0"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+      /* Data table */
       <div className="overflow-x-auto rounded-xl bg-[#13161B] ring-1 ring-white/8">
         <table className="w-full min-w-[720px] border-collapse text-left text-xs">
           <thead>
@@ -336,6 +665,7 @@ export function SongCatalogPanel({
           </tbody>
         </table>
       </div>
+      )}
 
       {/* Add/Edit Song Modal */}
       {editingSong && (
@@ -538,6 +868,16 @@ export function SongCatalogPanel({
             </div>
           </form>
         </div>
+      )}
+
+      {showBulkImport && onBulkImportSongs && (
+        <BulkImportModal
+          accentColor={accentColor}
+          defaultServerBaseUrl={serverBaseUrl}
+          currentCount={songs.length}
+          onConfirmImport={onBulkImportSongs}
+          onClose={() => setShowBulkImport(false)}
+        />
       )}
     </div>
   );

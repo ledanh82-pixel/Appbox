@@ -1,26 +1,57 @@
 import {
   Download,
+  Tv,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { DemoSettingsPanel } from './components/DemoSettingsPanel';
 import { IconEditorPanel } from './components/IconEditorPanel';
 import { SongCatalogPanel, type CatalogFilter } from './components/SongCatalogPanel';
+import { TVOutMonitor } from './components/TVOutMonitor';
 import { TVPreviewStage } from './components/TVPreviewStage';
 import { DEFAULT_SOUNDCLOUD_SONGS, DEFAULT_STATE } from './data/defaults';
 import { BUILTIN_EFFECTS } from './data/effects';
 import type {
   AppStudioState,
+  CustomStageMedia,
   DemoSong,
   KaraokeEffectItem,
   StudioTab,
+  TvBannerItem,
   TVScreenMode,
 } from './types';
 import { exportConfigJson } from './utils/exportAssets';
+import {
+  deleteLocalMediaFile,
+  getAllLocalMediaUrls,
+  PREVIEW_DEMO_MEDIA_ID,
+  pruneLocalMediaExcept,
+  saveLocalMediaBatch,
+} from './utils/localMediaStore';
 
 const STORAGE_KEY = 'karaoke_box_studio_v1';
 const QUEUE_KEY = 'karaoke_box_queue_v1';
 const FAV_KEY = 'karaoke_box_favorites_v1';
 const EFFECT_KEY = 'karaoke_box_effects_v1';
+const STAGE_MEDIA_KEY = 'karaoke_box_stage_media_v1';
+
+interface PersistedStageMedia {
+  previewDemoMedia: CustomStageMedia | null;
+  tvBanners: TvBannerItem[];
+}
+
+function loadInitialStageMedia(): PersistedStageMedia {
+  try {
+    const raw = localStorage.getItem(STAGE_MEDIA_KEY);
+    if (!raw) return { previewDemoMedia: null, tvBanners: [] };
+    const parsed = JSON.parse(raw) as Partial<PersistedStageMedia>;
+    return {
+      previewDemoMedia: parsed.previewDemoMedia ?? null,
+      tvBanners: Array.isArray(parsed.tvBanners) ? parsed.tvBanners : [],
+    };
+  } catch {
+    return { previewDemoMedia: null, tvBanners: [] };
+  }
+}
 
 const DEFAULT_QUEUE_IDS = ['song-2', 'song-6', 'song-1', 'song-11'];
 const DEFAULT_FAV_IDS = ['song-2', 'song-6', 'song-11', 'song-4'];
@@ -128,12 +159,35 @@ export default function App() {
   const [favoriteIds, setFavoriteIds] = useState<string[]>(() =>
     loadStringArray(FAV_KEY, DEFAULT_FAV_IDS)
   );
-  const [currentSongId, setCurrentSongId] = useState<string | null>('song-1');
+  const [currentSongId, setCurrentSongId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState(true);
   const [vocalOn, setVocalOn] = useState(state.settings.defaultVocalOn);
   const [volume, setVolume] = useState(80);
   const [replayToken, setReplayToken] = useState(0);
   const [toast, setToast] = useState<string | null>(null);
+
+  const initialStageMedia = useMemo(() => loadInitialStageMedia(), []);
+  const [previewDemoMedia, setPreviewDemoMedia] = useState<CustomStageMedia | null>(
+    initialStageMedia.previewDemoMedia
+  );
+  const [tvBanners, setTvBanners] = useState<TvBannerItem[]>(initialStageMedia.tvBanners);
+  const [tvBannerPlaying, setTvBannerPlaying] = useState(true);
+  const [showTvOut, setShowTvOut] = useState<boolean>(() => {
+    try {
+      const raw = localStorage.getItem('karaoke_box_show_tv_out_v1');
+      return raw === null ? true : raw === 'true';
+    } catch {
+      return true;
+    }
+  });
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('karaoke_box_show_tv_out_v1', String(showTvOut));
+    } catch {
+      // ignore
+    }
+  }, [showTvOut]);
 
   const initialEffects = useMemo(() => loadInitialEffects(), []);
   const [activeEffectId, setActiveEffectId] = useState<string>(initialEffects.activeEffectId);
@@ -151,6 +205,58 @@ export default function App() {
     const timer = setTimeout(() => setToast(null), 2800);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // Persist stage media metadata (actual local files live in IndexedDB)
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STAGE_MEDIA_KEY,
+        JSON.stringify({ previewDemoMedia, tvBanners })
+      );
+    } catch {
+      // ignore
+    }
+  }, [previewDemoMedia, tvBanners]);
+
+  // Rehydrate locally imported video/audio/banner blobs from IndexedDB on startup
+  useEffect(() => {
+    let active = true;
+    getAllLocalMediaUrls().then((urlMap) => {
+      if (!active || Object.keys(urlMap).length === 0) return;
+      if (urlMap[PREVIEW_DEMO_MEDIA_ID]) {
+        setPreviewDemoMedia((prev) =>
+          prev ? { ...prev, mediaUrl: urlMap[PREVIEW_DEMO_MEDIA_ID], isStoredLocal: true } : prev
+        );
+      }
+      setTvBanners((prev) => {
+        let changed = false;
+        const next = prev.map((b) => {
+          const fresh = urlMap[b.id];
+          if (fresh && b.mediaUrl !== fresh) {
+            changed = true;
+            return { ...b, mediaUrl: fresh, isStoredLocal: true };
+          }
+          return b;
+        });
+        return changed ? next : prev;
+      });
+      setState((prev) => {
+        let changed = false;
+        const songs = prev.songs.map((s) => {
+          const freshUrl = urlMap[s.id];
+          if (freshUrl && s.mediaUrl !== freshUrl) {
+            changed = true;
+            return { ...s, mediaUrl: freshUrl };
+          }
+          return s;
+        });
+        return changed ? { ...prev, songs } : prev;
+      });
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     try {
@@ -249,8 +355,80 @@ export default function App() {
     [queueIds, state.songs]
   );
 
+  const handleSetPreviewDemoMedia = useCallback(
+    (media: CustomStageMedia | null, file?: File) => {
+      if (!media) {
+        void deleteLocalMediaFile(PREVIEW_DEMO_MEDIA_ID);
+        setPreviewDemoMedia((prev) => {
+          if (prev?.mediaUrl?.startsWith('blob:')) URL.revokeObjectURL(prev.mediaUrl);
+          return null;
+        });
+        notify('Đã xóa Video / Ảnh Demo (khung nhỏ).');
+        return;
+      }
+      setPreviewDemoMedia((prev) => {
+        if (prev?.mediaUrl?.startsWith('blob:') && prev.mediaUrl !== media.mediaUrl) {
+          URL.revokeObjectURL(prev.mediaUrl);
+        }
+        return media;
+      });
+      if (file) {
+        void saveLocalMediaBatch([{ songId: PREVIEW_DEMO_MEDIA_ID, file }]).then(
+          ({ failedCount }) => {
+            notify(
+              failedCount > 0
+                ? 'Đã chọn Demo nhưng vượt dung lượng bộ nhớ trình duyệt.'
+                : `Đã lưu ${media.kind === 'image' ? 'ảnh' : 'video'} Demo cho khung preview nhỏ.`
+            );
+          }
+        );
+      } else {
+        void deleteLocalMediaFile(PREVIEW_DEMO_MEDIA_ID);
+        notify(`Đã cập nhật ${media.kind === 'image' ? 'ảnh' : 'video'} Demo (khung nhỏ).`);
+      }
+    },
+    [notify]
+  );
+
+  const handleAddTvBanners = useCallback(
+    (items: TvBannerItem[], fileMap?: Record<string, File>) => {
+      if (items.length === 0) return;
+      setTvBanners((prev) => [...items, ...prev]);
+      const entries = fileMap
+        ? items
+            .filter((b) => fileMap[b.id])
+            .map((b) => ({ songId: b.id, file: fileMap[b.id] }))
+        : [];
+      if (entries.length > 0) {
+        void saveLocalMediaBatch(entries).then(({ savedIds, failedCount }) => {
+          notify(
+            failedCount > 0
+              ? `Đã lưu ${savedIds.length} banner; ${failedCount} ảnh vượt dung lượng bộ nhớ.`
+              : `Đã thêm & lưu ${savedIds.length} ảnh Banner TV.`
+          );
+        });
+      } else {
+        notify(`Đã thêm ${items.length} banner bài hát mới cho TV.`);
+      }
+    },
+    [notify]
+  );
+
+  const handleDeleteTvBanner = useCallback(
+    (id: string) => {
+      void deleteLocalMediaFile(id);
+      setTvBanners((prev) => {
+        const target = prev.find((b) => b.id === id);
+        if (target?.mediaUrl?.startsWith('blob:')) URL.revokeObjectURL(target.mediaUrl);
+        return prev.filter((b) => b.id !== id);
+      });
+      notify('Đã xóa ảnh Banner TV.');
+    },
+    [notify]
+  );
+
   const currentSong = useMemo(
-    () => state.songs.find((s) => s.id === currentSongId) ?? state.songs[0] ?? null,
+    () => (currentSongId ? state.songs.find((s) => s.id === currentSongId) ?? null : null),
     [currentSongId, state.songs]
   );
 
@@ -299,16 +477,14 @@ export default function App() {
         if (prev.songs.some((s) => s.id === song.id)) return prev;
         return { ...prev, songs: [song, ...prev.songs] };
       });
-      setQueueIds((prev) => {
-        if (prev.includes(song.id)) {
-          notify(`"${song.title}" đã nằm trong hàng đợi phát.`);
-          return prev;
-        }
-        notify(`Đã chuyển "${song.title}" vào hàng đợi phát.`);
-        return [...prev, song.id];
-      });
+      if (queueIds.includes(song.id)) {
+        notify(`"${song.title}" đã nằm trong hàng đợi phát.`);
+        return;
+      }
+      setQueueIds((prev) => (prev.includes(song.id) ? prev : [...prev, song.id]));
+      notify(`Đã chuyển "${song.title}" vào hàng đợi phát.`);
     },
-    [notify]
+    [queueIds, notify]
   );
 
   const prioritizeQueueSong = useCallback(
@@ -326,19 +502,19 @@ export default function App() {
   const toggleFavorite = useCallback(
     (id: string) => {
       const song = state.songs.find((s) => s.id === id);
-      setFavoriteIds((prev) => {
-        const exists = prev.includes(id);
-        if (song) {
-          notify(
-            exists
-              ? `Đã bỏ "${song.title}" khỏi Yêu thích.`
-              : `Đã thêm "${song.title}" vào Yêu thích.`
-          );
-        }
-        return exists ? prev.filter((item) => item !== id) : [id, ...prev];
-      });
+      const exists = favoriteIds.includes(id);
+      setFavoriteIds((prev) =>
+        prev.includes(id) ? prev.filter((item) => item !== id) : [id, ...prev]
+      );
+      if (song) {
+        notify(
+          exists
+            ? `Đã bỏ "${song.title}" khỏi Yêu thích.`
+            : `Đã thêm "${song.title}" vào Yêu thích.`
+        );
+      }
     },
-    [state.songs, notify]
+    [state.songs, favoriteIds, notify]
   );
 
   const handleReplay = useCallback(() => {
@@ -348,28 +524,22 @@ export default function App() {
   }, [notify]);
 
   const handleVolumeDown = useCallback(() => {
-    setVolume((v) => {
-      const next = Math.max(0, v - 5);
-      notify(`Âm lượng: ${next}%`);
-      return next;
-    });
-  }, [notify]);
+    const next = Math.max(0, volume - 5);
+    setVolume(next);
+    notify(`Âm lượng: ${next}%`);
+  }, [volume, notify]);
 
   const handleVolumeUp = useCallback(() => {
-    setVolume((v) => {
-      const next = Math.min(100, v + 5);
-      notify(`Âm lượng: ${next}%`);
-      return next;
-    });
-  }, [notify]);
+    const next = Math.min(100, volume + 5);
+    setVolume(next);
+    notify(`Âm lượng: ${next}%`);
+  }, [volume, notify]);
 
   const handleToggleVocal = useCallback(() => {
-    setVocalOn((prev) => {
-      const next = !prev;
-      notify(next ? 'Đã bật lời ca sĩ (Track 2).' : 'Đã tắt lời ca sĩ (Track 1 · Beat).');
-      return next;
-    });
-  }, [notify]);
+    const next = !vocalOn;
+    setVocalOn(next);
+    notify(next ? 'Đã bật lời ca sĩ (Track 2).' : 'Đã tắt lời ca sĩ (Track 1 · Beat).');
+  }, [vocalOn, notify]);
 
   // Simple remote keyboard shortcuts on preview tab
   useEffect(() => {
@@ -410,6 +580,7 @@ export default function App() {
   };
 
   const handleDeleteSong = (id: string) => {
+    void deleteLocalMediaFile(id);
     setState((prev) => ({
       ...prev,
       songs: prev.songs.filter((s) => s.id !== id),
@@ -417,6 +588,69 @@ export default function App() {
     setQueueIds((prev) => prev.filter((item) => item !== id));
     setFavoriteIds((prev) => prev.filter((item) => item !== id));
     notify('Đã xóa bài hát khỏi danh sách demo.');
+  };
+
+  const handleBulkImportSongs = (
+    imported: DemoSong[],
+    mode: 'merge' | 'replace',
+    localFiles?: Record<string, File>
+  ) => {
+    if (imported.length === 0) return;
+    const getDedupeKey = (s: DemoSong) => {
+      if (s.sourceType === 'YOUTUBE' && s.youtubeId) return `yt:${s.youtubeId}`;
+      if (s.mediaUrl && !s.mediaUrl.startsWith('blob:')) return `url:${s.mediaUrl}`;
+      return `name:${s.title.toLowerCase()}|${s.singer.toLowerCase()}`;
+    };
+
+    const existingKeys =
+      mode === 'replace' ? new Set<string>() : new Set(state.songs.map(getDedupeKey));
+    const acceptedSongs: DemoSong[] = [];
+    for (const s of imported) {
+      const key = getDedupeKey(s);
+      if (existingKeys.has(key)) continue;
+      existingKeys.add(key);
+      acceptedSongs.push(s);
+    }
+
+    setState((prev) =>
+      mode === 'replace'
+        ? { ...prev, songs: imported }
+        : { ...prev, songs: [...acceptedSongs, ...prev.songs] }
+    );
+    if (mode === 'replace') {
+      setCurrentSongId(imported[0]?.id ?? null);
+      setQueueIds(imported.slice(0, 5).map((s) => s.id));
+      void pruneLocalMediaExcept(new Set(imported.map((s) => s.id)));
+    }
+
+    const songsToPersist = mode === 'replace' ? imported : acceptedSongs;
+    const entriesToSave = localFiles
+      ? songsToPersist
+          .filter((s) => localFiles[s.id])
+          .map((s) => ({ songId: s.id, file: localFiles[s.id] }))
+      : [];
+
+    if (entriesToSave.length > 0) {
+      notify(`Đang lưu ${entriesToSave.length} video vào bộ nhớ trình duyệt...`);
+      void saveLocalMediaBatch(entriesToSave).then(({ savedIds, failedCount }) => {
+        if (failedCount > 0) {
+          notify(
+            `Đã lưu ${savedIds.length} video; ${failedCount} file vượt dung lượng bộ nhớ trình duyệt.`
+          );
+        } else {
+          notify(
+            `Đã lưu ${savedIds.length} video vào bộ nhớ trình duyệt (tải lại trang vẫn phát được).`
+          );
+        }
+      });
+      return;
+    }
+
+    notify(
+      mode === 'replace'
+        ? `Đã thay thế toàn bộ kho bằng ${imported.length} bài hát.`
+        : `Đã nhập thêm ${acceptedSongs.length} bài hát (tự động đặt tên & bỏ trùng).`
+    );
   };
 
   const handleExportJson = () => {
@@ -504,59 +738,122 @@ export default function App() {
       <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 sm:px-6 py-6">
         {/* TAB 1: FULL-WIDTH MAIN 16:9 TV BOX + EXTERNAL SEARCH & FAVORITES THUMBNAILS */}
         {activeTab === 'preview' && (
-          <div className="flex flex-col gap-6 max-w-[1220px] mx-auto w-full">
-            <div className="flex flex-col gap-5 min-w-0">
-              <div className="flex flex-wrap items-end justify-between gap-3">
-                <div>
-                  <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
-                    Launcher Boot & Ứng dụng Karaoke Box
-                  </h1>
-                  <p className="mt-1 text-xs sm:text-sm text-slate-400">
-                    Bấm vào icon Karaoke trên màn hình Boot để vào ứng dụng; chọn bài từ KARAOKE hoặc YOUTUBE để đưa thẳng vào hàng đợi phát.
-                  </p>
-                </div>
-                <div className="flex items-center gap-3 text-xs text-slate-400 tabular-nums">
-                  <span>{state.songs.filter((s) => s.sourceType === 'SERVER').length} Server</span>
-                  <span aria-hidden="true">·</span>
-                  <span>{state.songs.filter((s) => s.sourceType === 'YOUTUBE').length} YouTube</span>
-                </div>
+          <div
+            className={`flex flex-col gap-5 mx-auto w-full ${
+              showTvOut ? 'max-w-[1440px]' : 'max-w-[1220px]'
+            }`}
+          >
+            <div className="flex flex-wrap items-end justify-between gap-3">
+              <div>
+                <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
+                  Launcher Boot & Ứng dụng Karaoke Box
+                </h1>
+                <p className="mt-1 text-xs sm:text-sm text-slate-400">
+                  Màn hình điều khiển bên trái (Demo khung nhỏ) và màn hình giả lập TV Out bên phải (Banner TV / bài đang phát).
+                </p>
+              </div>
+              <div className="flex items-center gap-3 text-xs text-slate-400 tabular-nums">
+                <span>{state.songs.filter((s) => s.sourceType === 'SERVER').length} Server</span>
+                <span aria-hidden="true">·</span>
+                <span>{state.songs.filter((s) => s.sourceType === 'YOUTUBE').length} YouTube</span>
+                <button
+                  type="button"
+                  onClick={() => setShowTvOut((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 transition whitespace-nowrap ${
+                    showTvOut
+                      ? 'bg-white/12 text-white ring-white/20'
+                      : 'bg-[#13161B] text-slate-300 ring-white/10 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  <Tv size={13} style={showTvOut ? { color: accent } : undefined} />
+                  <span>{showTvOut ? 'Ẩn TV Out' : 'Hiện TV Out'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div
+              className={`grid gap-5 items-start ${
+                showTvOut
+                  ? 'grid-cols-1 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,0.75fr)]'
+                  : 'grid-cols-1'
+              }`}
+            >
+              <div className="min-w-0">
+                <TVPreviewStage
+                  appIcon={state.appIcon}
+                  settings={state.settings}
+                  songs={state.songs}
+                  queue={queue}
+                  favoriteIds={favoriteIds}
+                  currentSong={currentSong}
+                  screenMode={screenMode}
+                  onChangeScreenMode={setScreenMode}
+                  searchQuery={searchQuery}
+                  onChangeSearchQuery={setSearchQuery}
+                  onOpenSettings={() => setActiveTab('settings')}
+                  isPlaying={isPlaying}
+                  onTogglePlay={() => setIsPlaying((p) => !p)}
+                  onNextSong={handleNextSong}
+                  onPlaySong={playSongNow}
+                  onAddToQueue={addToQueue}
+                  onPrioritizeQueue={prioritizeQueueSong}
+                  onRemoveQueue={removeQueueSong}
+                  onToggleFavorite={toggleFavorite}
+                  vocalOn={vocalOn}
+                  onToggleVocal={handleToggleVocal}
+                  volume={volume}
+                  replayToken={replayToken}
+                  onReplay={handleReplay}
+                  onVolumeDown={handleVolumeDown}
+                  onVolumeUp={handleVolumeUp}
+                  effects={allEffects}
+                  activeEffectId={activeEffectId}
+                  effectOpacity={effectOpacity}
+                  onSelectEffect={handleSelectEffect}
+                  onChangeEffectOpacity={setEffectOpacity}
+                  onAddCustomEffect={handleAddCustomEffect}
+                  onDeleteCustomEffect={handleDeleteCustomEffect}
+                  previewDemoMedia={previewDemoMedia}
+                  tvBanners={tvBanners}
+                  tvBannerPlaying={tvBannerPlaying}
+                  onToggleTvBannerPlay={() => setTvBannerPlaying((p) => !p)}
+                  onStopCurrentSong={() => {
+                    setCurrentSongId(null);
+                    notify('Đã dừng bài hát, quay về Video Demo & Banner TV.');
+                  }}
+                  onOpenDemoCatalog={() => {
+                    setCatalogFilter('DEMO');
+                    setActiveTab('catalog');
+                  }}
+                  onOpenBannerCatalog={() => {
+                    setCatalogFilter('TV_BANNER');
+                    setActiveTab('catalog');
+                  }}
+                />
               </div>
 
-              <TVPreviewStage
-                appIcon={state.appIcon}
-                settings={state.settings}
-                songs={state.songs}
-                queue={queue}
-                favoriteIds={favoriteIds}
-                currentSong={currentSong}
-                screenMode={screenMode}
-                onChangeScreenMode={setScreenMode}
-                searchQuery={searchQuery}
-                onChangeSearchQuery={setSearchQuery}
-                onOpenSettings={() => setActiveTab('settings')}
-                isPlaying={isPlaying}
-                onTogglePlay={() => setIsPlaying((p) => !p)}
-                onNextSong={handleNextSong}
-                onPlaySong={playSongNow}
-                onAddToQueue={addToQueue}
-                onPrioritizeQueue={prioritizeQueueSong}
-                onRemoveQueue={removeQueueSong}
-                onToggleFavorite={toggleFavorite}
-                vocalOn={vocalOn}
-                onToggleVocal={handleToggleVocal}
-                volume={volume}
-                replayToken={replayToken}
-                onReplay={handleReplay}
-                onVolumeDown={handleVolumeDown}
-                onVolumeUp={handleVolumeUp}
-                effects={allEffects}
-                activeEffectId={activeEffectId}
-                effectOpacity={effectOpacity}
-                onSelectEffect={handleSelectEffect}
-                onChangeEffectOpacity={setEffectOpacity}
-                onAddCustomEffect={handleAddCustomEffect}
-                onDeleteCustomEffect={handleDeleteCustomEffect}
-              />
+              {showTvOut && (
+                <div className="min-w-0 xl:sticky xl:top-20">
+                  <TVOutMonitor
+                    settings={state.settings}
+                    currentSong={currentSong}
+                    isPlaying={isPlaying}
+                    tvBanners={tvBanners}
+                    tvBannerPlaying={tvBannerPlaying}
+                    onToggleTvBannerPlay={() => setTvBannerPlaying((p) => !p)}
+                    activeEffect={allEffects.find((fx) => fx.id === activeEffectId) ?? null}
+                    effectOpacity={effectOpacity}
+                    onStopCurrentSong={() => {
+                      setCurrentSongId(null);
+                      notify('Đã dừng bài hát, quay về Banner TV.');
+                    }}
+                    onOpenBannerCatalog={() => {
+                      setCatalogFilter('TV_BANNER');
+                      setActiveTab('catalog');
+                    }}
+                  />
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -661,7 +958,7 @@ export default function App() {
                   setState(DEFAULT_STATE);
                   setQueueIds(DEFAULT_QUEUE_IDS);
                   setFavoriteIds(DEFAULT_FAV_IDS);
-                  setCurrentSongId('song-1');
+                  setCurrentSongId(null);
                   setScreenMode('boot');
                   notify('Đã đặt lại toàn bộ thiết lập về mặc định.');
                 }}
@@ -733,14 +1030,21 @@ export default function App() {
             <SongCatalogPanel
               songs={state.songs}
               lastSyncDate={state.settings.lastSyncDate}
+              serverBaseUrl={state.settings.serverBaseUrl}
               accentColor={accent}
               activeFilter={catalogFilter}
               onChangeFilter={setCatalogFilter}
               onPlaySong={playSongNow}
               onAddToQueue={addToQueue}
               onSaveSong={handleSaveSong}
+              onBulkImportSongs={handleBulkImportSongs}
               onDeleteSong={handleDeleteSong}
               onNotify={notify}
+              previewDemoMedia={previewDemoMedia}
+              onSetPreviewDemoMedia={handleSetPreviewDemoMedia}
+              tvBanners={tvBanners}
+              onAddTvBanners={handleAddTvBanners}
+              onDeleteTvBanner={handleDeleteTvBanner}
             />
           </div>
         )}

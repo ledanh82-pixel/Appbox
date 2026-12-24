@@ -148,3 +148,17 @@ export interface KaraokeEffectItem {
   isCustom?: boolean;
 }
 
+export interface CustomStageMedia {
+  kind: 'video' | 'image';
+  mediaUrl: string;
+  name: string;
+  isStoredLocal?: boolean;
+}
+
+export interface TvBannerItem {
+  id: string;
+  title: string;
+  mediaUrl: string;
+  isStoredLocal?: boolean;
+  addedAt: string;
+}
