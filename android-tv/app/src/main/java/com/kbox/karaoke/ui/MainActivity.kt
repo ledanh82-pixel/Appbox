@@ -1,5 +1,7 @@
 package com.kbox.karaoke.ui
 
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -86,8 +88,19 @@ class MainActivity : AppCompatActivity() {
         KaraokeSong("sc-5", "Deep House Saigon Sunset", "DJ Hoaprox", SourceType.SOUNDCLOUD, "", "", 1485)
     )
 
-    private val youtubeResults = mutableListOf<KaraokeSong>()
+    private val defaultYoutubeSongs = listOf(
+        KaraokeSong(id = "yt-Zzn9-ATB9aU", title = "Nàng Thơ (Karaoke Tone Nam)", artist = "Hoàng Dũng", sourceType = SourceType.YOUTUBE, mediaUrl = "", youtubeId = "Zzn9-ATB9aU", durationSec = 254),
+        KaraokeSong(id = "yt-aW7bzd8uwyQ", title = "Một Đêm Say (Acoustic Karaoke)", artist = "Thịnh Suy", sourceType = SourceType.YOUTUBE, mediaUrl = "", youtubeId = "aW7bzd8uwyQ", durationSec = 221),
+        KaraokeSong(id = "yt-UCXao7aTDQM", title = "Tháng Tư Là Lời Nói Dối Của Em", artist = "Hà Anh Tuấn", sourceType = SourceType.YOUTUBE, mediaUrl = "", youtubeId = "UCXao7aTDQM", durationSec = 310),
+        KaraokeSong(id = "yt-jPJNt1eTVNY", title = "Phía Sau Một Cô Gái (Beat Karaoke)", artist = "Soobin Hoàng Sơn", sourceType = SourceType.YOUTUBE, mediaUrl = "", youtubeId = "jPJNt1eTVNY", durationSec = 268),
+        KaraokeSong(id = "yt-FN7ALfpGxiI", title = "Nơi Này Có Anh (Official MV)", artist = "Sơn Tùng M-TP", sourceType = SourceType.YOUTUBE, mediaUrl = "", youtubeId = "FN7ALfpGxiI", durationSec = 278),
+        KaraokeSong(id = "yt-Y29OrOVJUKs", title = "Em Gái Mưa (Bản Ca Sĩ Hát)", artist = "Hương Tràm", sourceType = SourceType.YOUTUBE, mediaUrl = "", youtubeId = "Y29OrOVJUKs", durationSec = 312)
+    )
+
+    private val youtubeResults = defaultYoutubeSongs.toMutableList()
     private val queueSongs = mutableListOf<KaraokeSong>()
+    private var isSearchingYoutube = false
+    private var lastYoutubeQuery = ""
 
     private val hideVocalOsd = Runnable { tvVocalOsd.visibility = View.GONE }
     private val hideVolumeOsd = Runnable { volumeOsd.visibility = View.GONE }
@@ -144,6 +157,7 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         mainHandler.post(progressRunnable)
         scheduleAutoFullscreen()
+        triggerYoutubeSearch("", immediate = true)
     }
 
     private fun setupControls() {
@@ -155,8 +169,11 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnTabYoutube).setOnClickListener {
             resetAutoFullscreen()
             activeTab = ActiveTab.YOUTUBE
-            triggerYoutubeSearch(etSearch.text.toString())
             renderCatalog()
+            val q = etSearch.text.toString()
+            if (youtubeResults.size <= defaultYoutubeSongs.size || q.trim() != lastYoutubeQuery) {
+                triggerYoutubeSearch(q, immediate = true)
+            }
         }
         findViewById<Button>(R.id.btnTabSoundCloud).setOnClickListener {
             resetAutoFullscreen()
@@ -240,16 +257,32 @@ class MainActivity : AppCompatActivity() {
         })
     }
 
-    private fun triggerYoutubeSearch(rawQuery: String) {
+    private fun triggerYoutubeSearch(rawQuery: String, immediate: Boolean = false) {
         searchJob?.cancel()
         searchJob = uiScope.launch {
-            delay(400)
-            val cleaned = rawQuery.trim().let {
-                if (it.isBlank() || it.equals("karaoke", ignoreCase = true)) "karaoke viet nam hay nhat" else it
+            if (!immediate) delay(400)
+            val trimmed = rawQuery.trim()
+            val cleaned = if (trimmed.isBlank() || trimmed.equals("karaoke", ignoreCase = true)) {
+                "karaoke viet nam hay nhat"
+            } else {
+                trimmed
             }
+            isSearchingYoutube = true
+            lastYoutubeQuery = trimmed
+            if (activeTab == ActiveTab.YOUTUBE) renderCatalog()
+
             val results = resolver.searchYoutube(cleaned)
-            youtubeResults.clear()
-            youtubeResults.addAll(results)
+            isSearchingYoutube = false
+            if (results.isNotEmpty()) {
+                youtubeResults.clear()
+                youtubeResults.addAll(results)
+            } else if (activeTab == ActiveTab.YOUTUBE) {
+                Toast.makeText(
+                    this@MainActivity,
+                    "Không tải được kết quả mới từ YouTube. Kiểm tra mạng trên TV Box.",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
             if (activeTab == ActiveTab.YOUTUBE) renderCatalog()
         }
     }
@@ -268,9 +301,20 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     Toast.makeText(
                         this@MainActivity,
-                        "Hãy chạy server giải mã /api/youtube/stream để phát trực tiếp không quảng cáo.",
+                        "Chưa có server stream MP4/HLS. Đang mở bài hát bằng ứng dụng YouTube/trình duyệt.",
                         Toast.LENGTH_SHORT
                     ).show()
+                    val watchIntent = Intent(
+                        Intent.ACTION_VIEW,
+                        Uri.parse("https://www.youtube.com/watch?v=${song.youtubeId}")
+                    )
+                    runCatching { startActivity(watchIntent) }.onFailure {
+                        Toast.makeText(
+                            this@MainActivity,
+                            "Box chưa cài ứng dụng YouTube hoặc trình duyệt.",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
             }
         }
@@ -389,12 +433,38 @@ class MainActivity : AppCompatActivity() {
 
         val query = etSearch.text.toString().replace("karaoke", "", ignoreCase = true).trim().lowercase()
         val list = when (activeTab) {
-            ActiveTab.KARAOKE -> serverSongs
-            ActiveTab.SOUNDCLOUD -> soundCloudSongs
-            ActiveTab.YOUTUBE -> youtubeResults
+            ActiveTab.KARAOKE -> serverSongs.filter {
+                query.isEmpty() || it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
+            }
+            ActiveTab.SOUNDCLOUD -> soundCloudSongs.filter {
+                query.isEmpty() || it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
+            }
+            ActiveTab.YOUTUBE -> youtubeResults.toList()
             ActiveTab.EFFECTS -> emptyList()
-        }.filter {
-            query.isEmpty() || it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
+        }
+
+        if (list.isEmpty()) {
+            val emptyMessage = when {
+                activeTab == ActiveTab.YOUTUBE && isSearchingYoutube -> "Đang tìm bài hát trên YouTube..."
+                activeTab == ActiveTab.YOUTUBE -> "Chưa tìm thấy bài hát YouTube. Kiểm tra kết nối mạng trên Box."
+                else -> "Không tìm thấy bài hát phù hợp."
+            }
+            rvCatalog.adapter = object : RecyclerView.Adapter<SimpleVH>() {
+                override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): SimpleVH {
+                    val v = LayoutInflater.from(parent.context)
+                        .inflate(R.layout.item_song_row, parent, false)
+                    return SimpleVH(v)
+                }
+                override fun getItemCount(): Int = 1
+                override fun onBindViewHolder(holder: SimpleVH, position: Int) {
+                    holder.title.text = emptyMessage
+                    holder.artist.text = if (activeTab == ActiveTab.YOUTUBE) "Gõ tên bài hát vào ô tìm kiếm phía trên" else ""
+                    holder.duration.text = ""
+                    holder.itemView.setOnClickListener(null)
+                    holder.itemView.setOnLongClickListener(null)
+                }
+            }
+            return
         }
 
         rvCatalog.adapter = object : RecyclerView.Adapter<SimpleVH>() {
@@ -407,7 +477,11 @@ class MainActivity : AppCompatActivity() {
             override fun onBindViewHolder(holder: SimpleVH, position: Int) {
                 val song = list[position]
                 holder.title.text = song.title
-                holder.artist.text = song.artist
+                holder.artist.text = if (activeTab == ActiveTab.YOUTUBE && isSearchingYoutube && position == 0) {
+                    "${song.artist} · Đang cập nhật YouTube..."
+                } else {
+                    song.artist
+                }
                 holder.duration.text = formatDuration(song.durationSec)
                 holder.itemView.setOnClickListener {
                     resetAutoFullscreen()
