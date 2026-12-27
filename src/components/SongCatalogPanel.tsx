@@ -39,6 +39,11 @@ import {
   type YoutubePlayerModeConfig,
   YoutubePlayerModeCard,
 } from './YoutubePlayerModeCard';
+import {
+  compressPosterFileToDataUrl,
+  loadVideoPosterUrl,
+  saveVideoPosterUrl,
+} from '../utils/videoPosterStore';
 
 export type CatalogFilter =
   | 'ALL'
@@ -129,7 +134,10 @@ export function SongCatalogPanel({
   const [ytPlayerConfig, setYtPlayerConfig] = useState<YoutubePlayerModeConfig>(
     loadYoutubePlayerConfig
   );
+  const [videoPosterUrl, setVideoPosterUrl] = useState<string>(loadVideoPosterUrl);
+  const [posterUrlInput, setPosterUrlInput] = useState('');
   const demoFileInputRef = useRef<HTMLInputElement>(null);
+  const posterFileInputRef = useRef<HTMLInputElement>(null);
   const bannerFileInputRef = useRef<HTMLInputElement>(null);
 
   const youtubeSongs = useMemo(
@@ -489,6 +497,105 @@ export function SongCatalogPanel({
                 </div>
               </div>
             )}
+          </div>
+
+          {/* Custom Video Loading Poster (replaces Android WebView pixelated gray Play icon) */}
+          <div className="lg:col-span-2 grid grid-cols-1 lg:grid-cols-[1.1fr_0.9fr] gap-4 pt-4 border-t border-white/8">
+            <div className="flex flex-col gap-3">
+              <div>
+                <h2 className="font-display text-sm sm:text-base font-bold text-white">
+                  Ảnh chờ khi tải video (thay biểu tượng Play xám trên TV Box)
+                </h2>
+                <p className="mt-1 text-xs text-slate-400">
+                  Hiển thị thay cho hình vòng tròn Play mặc định của trình duyệt khi video YouTube đang tải/chờ phát. Nếu để trống sẽ dùng nền đen sạch.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => posterFileInputRef.current?.click()}
+                  style={{ backgroundColor: accentColor }}
+                  className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold text-white hover:opacity-95 whitespace-nowrap"
+                >
+                  <ImageIcon size={14} />
+                  <span>Chọn ảnh chờ mới</span>
+                </button>
+                <input
+                  ref={posterFileInputRef}
+                  type="file"
+                  accept="image/png,image/jpeg,image/webp"
+                  className="hidden"
+                  onChange={async (e) => {
+                    const file = e.target.files?.[0];
+                    e.target.value = '';
+                    if (!file) return;
+                    try {
+                      const dataUrl = await compressPosterFileToDataUrl(file);
+                      setVideoPosterUrl(dataUrl);
+                      saveVideoPosterUrl(dataUrl);
+                      onNotify('Đã cập nhật ảnh chờ khi tải video.');
+                    } catch {
+                      onNotify('Không đọc được file ảnh chờ.');
+                    }
+                  }}
+                />
+                {videoPosterUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setVideoPosterUrl('');
+                      saveVideoPosterUrl('');
+                      onNotify('Đã đặt lại nền đen sạch khi tải video.');
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-rose-500/15 px-3 py-2 text-xs font-medium text-rose-300 ring-1 ring-rose-500/30 hover:bg-rose-500/25 whitespace-nowrap"
+                  >
+                    <Trash2 size={13} />
+                    <span>Xóa (dùng nền đen)</span>
+                  </button>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-white/8">
+                <input
+                  type="url"
+                  value={posterUrlInput}
+                  onChange={(e) => setPosterUrlInput(e.target.value)}
+                  placeholder="Hoặc dán link ảnh chờ (JPG / PNG / WebP)..."
+                  className="min-w-[200px] flex-1 rounded-lg bg-[#0B0D10] px-3 py-2 text-xs text-white placeholder:text-slate-500 ring-1 ring-white/10 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  disabled={!posterUrlInput.trim()}
+                  onClick={() => {
+                    const trimmed = posterUrlInput.trim();
+                    if (!trimmed) return;
+                    setVideoPosterUrl(trimmed);
+                    saveVideoPosterUrl(trimmed);
+                    setPosterUrlInput('');
+                    onNotify('Đã lưu link ảnh chờ video.');
+                  }}
+                  className="rounded-lg bg-white/12 px-3.5 py-2 text-xs font-medium text-white hover:bg-white/20 disabled:opacity-40 whitespace-nowrap"
+                >
+                  Lưu link
+                </button>
+              </div>
+            </div>
+
+            <div className="relative aspect-video overflow-hidden rounded-lg bg-[#090C11] ring-1 ring-white/10">
+              {videoPosterUrl ? (
+                <img
+                  src={videoPosterUrl}
+                  alt="Ảnh chờ khi tải video"
+                  className="h-full w-full object-cover"
+                />
+              ) : (
+                <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-slate-500">
+                  <ImageIcon size={22} />
+                  <span className="text-xs">Đang dùng nền tối sạch (không có icon Play)</span>
+                </div>
+              )}
+            </div>
           </div>
         </div>
       ) : activeFilter === 'TV_BANNER' ? (

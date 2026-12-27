@@ -66,6 +66,10 @@ import {
   YT_PLAYER_CONFIG_EVENT,
   type YoutubePlayerModeConfig,
 } from './YoutubePlayerModeCard';
+import {
+  loadVideoPosterUrl,
+  VIDEO_POSTER_EVENT,
+} from '../utils/videoPosterStore';
 
 const EFFECT_AUTO_OFF_SECONDS = 20;
 const SOUNDCLOUD_URL_RE = /^https?:\/\/(?:www\.|m\.|on\.)?soundcloud\.com\/.+/i;
@@ -222,6 +226,7 @@ export function TVPreviewStage({
   const [ytPlayerConfig, setYtPlayerConfig] = useState<YoutubePlayerModeConfig>(
     loadYoutubePlayerConfig
   );
+  const [videoPosterUrl, setVideoPosterUrl] = useState<string>(loadVideoPosterUrl);
   const [autoFallbackActive, setAutoFallbackActive] = useState(false);
   const [vocalOsdText, setVocalOsdText] = useState<'MUSIC' | 'KARAOKE' | null>(null);
   const [showVolumeOsd, setShowVolumeOsd] = useState(false);
@@ -359,6 +364,15 @@ export function TVPreviewStage({
     return () => clearInterval(timer);
   }, [screenMode, currentSong, tvBannerPlaying, tvBanners.length]);
 
+  useEffect(() => {
+    const handler = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      setVideoPosterUrl(typeof detail === 'string' ? detail : loadVideoPosterUrl());
+    };
+    window.addEventListener(VIDEO_POSTER_EVENT, handler);
+    return () => window.removeEventListener(VIDEO_POSTER_EVENT, handler);
+  }, []);
+
   const disableYoutubeCaptions = (frame: HTMLIFrameElement | null) => {
     const win = frame?.contentWindow;
     if (!win) return;
@@ -370,6 +384,25 @@ export function TVPreviewStage({
     for (const cmd of commands) {
       win.postMessage(JSON.stringify(cmd), '*');
     }
+  };
+
+  const handleYoutubeIframeLoad = (frame: HTMLIFrameElement | null) => {
+    if (!frame) return;
+    disableYoutubeCaptions(frame);
+    const enforce = (resume: boolean) => {
+      if (!ytFrameRef.current) return;
+      disableYoutubeCaptions(ytFrameRef.current);
+      if (resume && isPlaying) {
+        ytFrameRef.current.contentWindow?.postMessage(
+          JSON.stringify({ event: 'command', func: 'playVideo', args: [] }),
+          '*'
+        );
+      }
+    };
+    setTimeout(() => enforce(true), 350);
+    setTimeout(() => enforce(true), 1100);
+    setTimeout(() => enforce(false), 2400);
+    setTimeout(() => enforce(false), 4200);
   };
 
   useEffect(() => {
@@ -1535,10 +1568,18 @@ export function TVPreviewStage({
                               ref={videoRef}
                               key={`mini-exo-${exoUrl}`}
                               src={exoUrl}
+                              poster={videoPosterUrl || undefined}
                               autoPlay={isPlaying}
                               playsInline
                               controls={false}
                               className="h-full w-full bg-black object-contain pointer-events-none"
+                              onLoadedMetadata={(e) => {
+                                if (pendingVideoTimeRef.current !== null) {
+                                  e.currentTarget.currentTime = pendingVideoTimeRef.current;
+                                  pendingVideoTimeRef.current = null;
+                                }
+                                if (isPlaying) e.currentTarget.play().catch(() => {});
+                              }}
                               onEnded={onNextSong}
                             />
                             <span className="pointer-events-none absolute top-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300 ring-1 ring-emerald-400/30">
@@ -1557,26 +1598,34 @@ export function TVPreviewStage({
                         );
                       }
                       return isPlaying ? (
-                        <iframe
-                          ref={ytFrameRef}
-                          key={`mini-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
-                          onLoad={(e) => {
-                            disableYoutubeCaptions(e.currentTarget);
-                            setTimeout(() => disableYoutubeCaptions(ytFrameRef.current), 800);
-                          }}
-                          className="h-full w-full pointer-events-none"
-                          src={`https://www.youtube-nocookie.com/embed/${
-                            currentSong.youtubeId || 'Zzn9-ATB9aU'
-                          }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
-                          title={currentSong.title}
-                          allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                        />
+                        <div className="relative h-full w-full bg-[#090C11]">
+                          {videoPosterUrl && (
+                            <img
+                              src={videoPosterUrl}
+                              alt=""
+                              className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                            />
+                          )}
+                          <iframe
+                            ref={ytFrameRef}
+                            key={`mini-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
+                            onLoad={(e) => handleYoutubeIframeLoad(e.currentTarget)}
+                            className="relative h-full w-full pointer-events-none"
+                            src={`https://www.youtube-nocookie.com/embed/${
+                              currentSong.youtubeId || 'Zzn9-ATB9aU'
+                            }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
+                            title={currentSong.title}
+                            allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                          />
+                        </div>
                       ) : (
                         <img
                           src={
-                            (!ytThumbErr && currentSong.youtubeId.trim()
-                              ? `https://i.ytimg.com/vi/${currentSong.youtubeId.trim()}/hqdefault.jpg`
-                              : activeWallpaper ?? WALLPAPER_PRESETS[0].url) ?? undefined
+                            (videoPosterUrl
+                              ? videoPosterUrl
+                              : !ytThumbErr && currentSong.youtubeId.trim()
+                                ? `https://i.ytimg.com/vi/${currentSong.youtubeId.trim()}/hqdefault.jpg`
+                                : activeWallpaper ?? WALLPAPER_PRESETS[0].url) ?? undefined
                           }
                           alt={currentSong.title}
                           referrerPolicy="no-referrer"
@@ -1602,6 +1651,7 @@ export function TVPreviewStage({
                           ref={videoRef}
                           key={`mini-vid-${currentSong.mediaUrl}`}
                           src={currentSong.mediaUrl}
+                          poster={videoPosterUrl || undefined}
                           autoPlay={isPlaying}
                           playsInline
                           onLoadedMetadata={(e) => {
@@ -1610,6 +1660,7 @@ export function TVPreviewStage({
                               pendingVideoTimeRef.current = null;
                             }
                             e.currentTarget.volume = Math.max(0, Math.min(1, volume / 100));
+                            if (isPlaying) e.currentTarget.play().catch(() => {});
                           }}
                           onLoadedData={(e) => {
                             if (e.currentTarget.videoWidth === 0) {
@@ -2062,27 +2113,35 @@ export function TVPreviewStage({
                       </div>
                     )
                   ) : isPlaying ? (
-                    <iframe
-                      ref={ytFrameRef}
-                      key={`full-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
-                      onLoad={(e) => {
-                        disableYoutubeCaptions(e.currentTarget);
-                        setTimeout(() => disableYoutubeCaptions(ytFrameRef.current), 800);
-                      }}
-                      className="h-full w-full pointer-events-none"
-                      src={`https://www.youtube-nocookie.com/embed/${
-                        currentSong.youtubeId || 'Zzn9-ATB9aU'
-                      }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
-                      title={currentSong.title}
-                      allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                      allowFullScreen
-                    />
+                    <div className="relative h-full w-full bg-[#090C11]">
+                      {videoPosterUrl && (
+                        <img
+                          src={videoPosterUrl}
+                          alt=""
+                          className="pointer-events-none absolute inset-0 h-full w-full object-cover"
+                        />
+                      )}
+                      <iframe
+                        ref={ytFrameRef}
+                        key={`full-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
+                        onLoad={(e) => handleYoutubeIframeLoad(e.currentTarget)}
+                        className="relative h-full w-full pointer-events-none"
+                        src={`https://www.youtube-nocookie.com/embed/${
+                          currentSong.youtubeId || 'Zzn9-ATB9aU'
+                        }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
+                        title={currentSong.title}
+                        allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                        allowFullScreen
+                      />
+                    </div>
                   ) : (
                     <img
                       src={
-                        (!ytThumbErr && currentSong.youtubeId.trim()
-                          ? `https://i.ytimg.com/vi/${currentSong.youtubeId.trim()}/hqdefault.jpg`
-                          : activeWallpaper ?? WALLPAPER_PRESETS[0].url) ?? undefined
+                        (videoPosterUrl
+                          ? videoPosterUrl
+                          : !ytThumbErr && currentSong.youtubeId.trim()
+                            ? `https://i.ytimg.com/vi/${currentSong.youtubeId.trim()}/hqdefault.jpg`
+                            : activeWallpaper ?? WALLPAPER_PRESETS[0].url) ?? undefined
                       }
                       alt={currentSong.title}
                       referrerPolicy="no-referrer"
@@ -2138,6 +2197,7 @@ export function TVPreviewStage({
                     ref={videoRef}
                     key={`full-vid-${currentSong.mediaUrl}`}
                     src={currentSong.mediaUrl}
+                    poster={videoPosterUrl || undefined}
                     autoPlay={isPlaying}
                     playsInline
                     onLoadedMetadata={(e) => {
@@ -2146,6 +2206,7 @@ export function TVPreviewStage({
                         pendingVideoTimeRef.current = null;
                       }
                       e.currentTarget.volume = Math.max(0, Math.min(1, volume / 100));
+                      if (isPlaying) e.currentTarget.play().catch(() => {});
                     }}
                     onLoadedData={(e) => {
                       if (e.currentTarget.videoWidth === 0) {

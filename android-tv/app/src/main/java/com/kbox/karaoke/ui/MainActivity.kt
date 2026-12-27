@@ -2,6 +2,8 @@ package com.kbox.karaoke.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Rect
 import android.os.Bundle
@@ -57,6 +59,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -91,6 +95,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvUpdateBannerText: TextView
     private lateinit var rvCatalog: RecyclerView
     private lateinit var rvQueue: RecyclerView
+    private lateinit var customKeyboard: CustomKeyboardView
 
     private var activeTab: ActiveTab = ActiveTab.KARAOKE
     private var isFullscreen: Boolean = false
@@ -103,6 +108,12 @@ class MainActivity : AppCompatActivity() {
     private var activeYoutubeId: String = ""
     private var youtubeRetriedDirect: Boolean = false
     private var latestUpdateInfo: AppUpdateInfo? = null
+    private var customPosterBitmap: Bitmap? = null
+    private val defaultDarkPosterBitmap: Bitmap by lazy {
+        Bitmap.createBitmap(16, 9, Bitmap.Config.RGB_565).apply {
+            eraseColor(Color.parseColor("#090C11"))
+        }
+    }
     private var searchJob: Job? = null
     private var autoSkipJob: Job? = null
     private var activeEffect: EffectType = EffectType.NONE
@@ -203,8 +214,11 @@ class MainActivity : AppCompatActivity() {
         tvUpdateBannerText = findViewById(R.id.tvUpdateBannerText)
         rvCatalog = findViewById(R.id.rvCatalog)
         rvQueue = findViewById(R.id.rvQueue)
+        customKeyboard = findViewById(R.id.customKeyboard)
 
+        setupCustomKeyboard()
         setupYoutubeWebView()
+        loadSavedPosterBitmap()
 
         rvCatalog.layoutManager = LinearLayoutManager(this)
         rvQueue.layoutManager = LinearLayoutManager(this)
@@ -220,6 +234,26 @@ class MainActivity : AppCompatActivity() {
         triggerYoutubeSearch("", immediate = true)
         if (AppUpdateManager.isAutoCheckEnabled(this)) {
             checkForAppUpdateSilently()
+        }
+    }
+
+    private fun getPosterPrefs() = getSharedPreferences("kbox_player_prefs", Context.MODE_PRIVATE)
+
+    private fun loadSavedPosterBitmap() {
+        val url = getPosterPrefs().getString("poster_url", "").orEmpty().trim()
+        if (url.isEmpty()) {
+            customPosterBitmap = null
+            return
+        }
+        uiScope.launch {
+            val bmp = withContext(Dispatchers.IO) {
+                runCatching {
+                    URL(url).openStream().use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                }.getOrNull()
+            }
+            customPosterBitmap = bmp
         }
     }
 
@@ -244,7 +278,12 @@ class MainActivity : AppCompatActivity() {
             CookieManager.getInstance().setAcceptThirdPartyCookies(youtubeWebView, true)
         }
         youtubeWebView.addJavascriptInterface(YoutubeJsBridge(), "AndroidYT")
-        youtubeWebView.webChromeClient = WebChromeClient()
+        youtubeWebView.webChromeClient = object : WebChromeClient() {
+            override fun getDefaultVideoPoster(): Bitmap {
+                // Thay thế biểu tượng Play xám mặc định của WebView bằng ảnh chờ tùy chỉnh hoặc nền đen sạch
+                return customPosterBitmap ?: defaultDarkPosterBitmap
+            }
+        }
         youtubeWebView.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
@@ -295,6 +334,19 @@ class MainActivity : AppCompatActivity() {
               <script>
                 var ytPlayer = null;
                 var progressTimer = null;
+                var captionTries = 0;
+                function hideCaptions(p) {
+                  try {
+                    if (!p) return;
+                    if (typeof p.unloadModule === 'function') {
+                      p.unloadModule('captions');
+                      p.unloadModule('cc');
+                    }
+                    if (typeof p.setOption === 'function') {
+                      p.setOption('captions', 'track', {});
+                    }
+                  } catch (err) {}
+                }
                 function onYouTubeIframeAPIReady() {
                   ytPlayer = new YT.Player('player', {
                     host: 'https://www.youtube-nocookie.com',
@@ -307,6 +359,8 @@ class MainActivity : AppCompatActivity() {
                       rel: 0,
                       playsinline: 1,
                       fs: 0,
+                      cc_load_policy: 0,
+                      cc_lang_pref: 'none',
                       iv_load_policy: 3,
                       disablekb: 1,
                       modestbranding: 1,
@@ -316,8 +370,10 @@ class MainActivity : AppCompatActivity() {
                     },
                     events: {
                       onReady: function(e) {
+                        captionTries = 0;
                         try {
                           e.target.setVolume($youtubeVolumePercent);
+                          hideCaptions(e.target);
                           e.target.playVideo();
                         } catch (err) {}
                         if (window.AndroidYT) window.AndroidYT.onReady();
@@ -325,6 +381,10 @@ class MainActivity : AppCompatActivity() {
                         progressTimer = setInterval(function() {
                           try {
                             if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+                              if (captionTries < 10) {
+                                hideCaptions(ytPlayer);
+                                captionTries++;
+                              }
                               var cur = Math.floor(ytPlayer.getCurrentTime() || 0);
                               var dur = Math.floor(ytPlayer.getDuration() || 0);
                               if (window.AndroidYT) window.AndroidYT.onProgress(cur, dur);
@@ -333,6 +393,7 @@ class MainActivity : AppCompatActivity() {
                         }, 500);
                       },
                       onStateChange: function(e) {
+                        if (e.data === 1) hideCaptions(e.target);
                         if (window.AndroidYT) window.AndroidYT.onStateChange(e.data);
                       },
                       onError: function(e) {
@@ -385,7 +446,7 @@ class MainActivity : AppCompatActivity() {
             "Referrer-Policy" to "strict-origin-when-cross-origin"
         )
         val url = "https://www.youtube-nocookie.com/embed/$safeId" +
-            "?autoplay=1&controls=0&rel=0&playsinline=1&fs=0&modestbranding=1&origin=$appOrigin&widget_referrer=$appOrigin"
+            "?autoplay=1&controls=0&rel=0&playsinline=1&fs=0&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&modestbranding=1&origin=$appOrigin&widget_referrer=$appOrigin"
         youtubeWebView.loadUrl(url, headers)
     }
 
@@ -478,9 +539,76 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun hideKeyboard() {
+    private fun setupCustomKeyboard() {
+        // Ẩn hoàn toàn bàn phím mặc định Android khi chạm vào ô tìm kiếm, thay bằng bàn phím riêng KBox
+        etSearch.showSoftInputOnFocus = false
+        customKeyboard.listener = object : CustomKeyboardView.Listener {
+            override fun onInsertText(text: String) {
+                val editable = etSearch.text ?: return
+                val start = etSearch.selectionStart.coerceIn(0, editable.length)
+                val end = etSearch.selectionEnd.coerceIn(0, editable.length)
+                val minIdx = minOf(start, end)
+                val maxIdx = maxOf(start, end)
+                editable.replace(minIdx, maxIdx, text)
+                etSearch.setSelection((minIdx + text.length).coerceAtMost(editable.length))
+            }
+
+            override fun onReplaceLastHangul(jamo: String) {
+                val editable = etSearch.text ?: return
+                val pos = etSearch.selectionStart.coerceIn(0, editable.length)
+                val before = editable.substring(0, pos)
+                val composed = CustomKeyboardView.composeHangul(before, jamo)
+                editable.replace(0, pos, composed)
+                etSearch.setSelection(composed.length.coerceAtMost(editable.length))
+            }
+
+            override fun onBackspace() {
+                val editable = etSearch.text ?: return
+                val start = etSearch.selectionStart.coerceIn(0, editable.length)
+                val end = etSearch.selectionEnd.coerceIn(0, editable.length)
+                if (start != end) {
+                    val minIdx = minOf(start, end)
+                    editable.delete(minIdx, maxOf(start, end))
+                    etSearch.setSelection(minIdx)
+                } else if (start > 0) {
+                    editable.delete(start - 1, start)
+                    etSearch.setSelection(start - 1)
+                }
+            }
+
+            override fun onSubmit() {
+                if (activeTab == ActiveTab.YOUTUBE) {
+                    triggerYoutubeSearch(etSearch.text.toString(), immediate = true)
+                } else if (activeTab != ActiveTab.EFFECTS) {
+                    renderCatalog()
+                }
+                hideKeyboard()
+            }
+        }
+        etSearch.setOnClickListener {
+            showCustomKeyboard()
+        }
+    }
+
+    private fun hideSystemImeOnly() {
         val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager
         imm?.hideSoftInputFromWindow(etSearch.windowToken, 0)
+    }
+
+    private fun showCustomKeyboard() {
+        if (isFullscreen) return
+        hideSystemImeOnly()
+        mainHandler.removeCallbacks(autoFullRunnable)
+        etSearch.isCursorVisible = true
+        customKeyboard.refreshTheme()
+        customKeyboard.visibility = View.VISIBLE
+    }
+
+    private fun hideKeyboard() {
+        hideSystemImeOnly()
+        if (::customKeyboard.isInitialized) {
+            customKeyboard.visibility = View.GONE
+        }
         etSearch.clearFocus()
         etSearch.isCursorVisible = false
         homeLayout.requestFocus()
@@ -488,11 +616,19 @@ class MainActivity : AppCompatActivity() {
 
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_DOWN) {
-            val focused = currentFocus
-            if (focused === etSearch) {
-                val outRect = Rect()
-                etSearch.getGlobalVisibleRect(outRect)
-                if (!outRect.contains(ev.rawX.toInt(), ev.rawY.toInt())) {
+            val kbVisible = ::customKeyboard.isInitialized && customKeyboard.visibility == View.VISIBLE
+            if (kbVisible || currentFocus === etSearch) {
+                val x = ev.rawX.toInt()
+                val y = ev.rawY.toInt()
+                val searchRect = Rect()
+                val kbRect = Rect()
+                etSearch.getGlobalVisibleRect(searchRect)
+                val inKb = if (kbVisible) {
+                    customKeyboard.getGlobalVisibleRect(kbRect) && kbRect.contains(x, y)
+                } else {
+                    false
+                }
+                if (!searchRect.contains(x, y) && !inKb) {
                     hideKeyboard()
                 }
             }
@@ -566,7 +702,7 @@ class MainActivity : AppCompatActivity() {
         etSearch.setOnFocusChangeListener { _, hasFocus ->
             etSearch.isCursorVisible = hasFocus
             if (hasFocus) {
-                mainHandler.removeCallbacks(autoFullRunnable)
+                showCustomKeyboard()
             } else {
                 resetAutoFullscreen()
             }
@@ -720,12 +856,14 @@ class MainActivity : AppCompatActivity() {
         val tvStatus = dialogView.findViewById<TextView>(R.id.tvUpdateStatus)
         val pbDownload = dialogView.findViewById<ProgressBar>(R.id.pbUpdateDownload)
         val etManifest = dialogView.findViewById<EditText>(R.id.etManifestUrl)
+        val etPoster = dialogView.findViewById<EditText>(R.id.etPosterUrl)
         val btnCheck = dialogView.findViewById<Button>(R.id.btnCheckUpdateNow)
         val btnInstall = dialogView.findViewById<Button>(R.id.btnInstallUpdateNow)
         val btnClose = dialogView.findViewById<Button>(R.id.btnCloseUpdateDialog)
 
         tvCurrent.text = "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME} (mã ${BuildConfig.VERSION_CODE})"
         etManifest.setText(AppUpdateManager.getManifestUrl(this))
+        etPoster.setText(getPosterPrefs().getString("poster_url", "").orEmpty())
 
         val dialog = AlertDialog.Builder(this)
             .setView(dialogView)
@@ -816,10 +954,16 @@ class MainActivity : AppCompatActivity() {
         renderUpdateInfo(pendingInfo)
 
         btnClose.setOnClickListener {
+            val posterUrl = etPoster.text.toString().trim()
+            getPosterPrefs().edit().putString("poster_url", posterUrl).apply()
+            loadSavedPosterBitmap()
             dialog.dismiss()
             resetAutoFullscreen()
         }
         btnCheck.setOnClickListener {
+            val posterUrl = etPoster.text.toString().trim()
+            getPosterPrefs().edit().putString("poster_url", posterUrl).apply()
+            loadSavedPosterBitmap()
             runCheckNow()
         }
         btnInstall.setOnClickListener {
@@ -830,6 +974,9 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.setOnDismissListener {
+            val posterUrl = etPoster.text.toString().trim()
+            getPosterPrefs().edit().putString("poster_url", posterUrl).apply()
+            loadSavedPosterBitmap()
             resetAutoFullscreen()
         }
         dialog.show()
@@ -943,8 +1090,25 @@ class MainActivity : AppCompatActivity() {
         mainHandler.postDelayed(hideVolumeOsd, 2200)
     }
 
+    private fun resumePlaybackAfterReparent(wasPlaying: Boolean) {
+        if (!wasPlaying) return
+        val resume = Runnable {
+            if (isYoutubeMode) {
+                isYoutubePlaying = true
+                btnPlayPause.text = "Dừng"
+                evalYoutubeJs("if(ytPlayer && typeof ytPlayer.playVideo==='function'){ytPlayer.playVideo();}")
+            } else if (!playerManager.player.isPlaying && currentSong != null) {
+                playerManager.player.play()
+                btnPlayPause.text = "Dừng"
+            }
+        }
+        mainHandler.postDelayed(resume, 90L)
+        mainHandler.postDelayed(resume, 320L)
+    }
+
     private fun setFullscreen(full: Boolean) {
         if (isFullscreen == full) return
+        val wasPlaying = if (isYoutubeMode) isYoutubePlaying else playerManager.player.isPlaying
         isFullscreen = full
         val movedViews = listOf<View>(
             playerView,
@@ -971,6 +1135,8 @@ class MainActivity : AppCompatActivity() {
             homeLayout.visibility = View.VISIBLE
             resetAutoFullscreen()
         }
+        // Giữ video tiếp tục phát khi phóng to hoặc thoát về khung preview nhỏ
+        resumePlaybackAfterReparent(wasPlaying)
     }
 
     private fun scheduleAutoFullscreen() {

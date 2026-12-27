@@ -467,4 +467,13 @@
         android:clickable="true"
         android:focusable="true"
         android:visibility="gone" />
+
+    <!-- In-app Custom Multi-Language Virtual Keyboard (shown only when tapping search box) -->
+    <com.kbox.karaoke.ui.CustomKeyboardView
+        android:id="@+id/customKeyboard"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_gravity="bottom"
+        android:elevation="12dp"
+        android:visibility="gone" />
 </FrameLayout>
