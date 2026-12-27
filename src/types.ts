@@ -111,6 +111,7 @@ export interface DemoSong {
   durationSec: number;
   updatedAt: string; // YYYY-MM-DD
   playCount: number;
+  thumbnailUrl?: string;
   lyricsSample?: string[];
 }
 
@@ -164,21 +165,46 @@ export interface TvBannerItem {
   addedAt: string;
 }
 
-export type AppKeyboardType = 'android' | 'gboard';
+export type AppKeyboardType = 'karaoke' | 'android' | 'gboard';
 export type TouchOrientation = 'landscape' | 'portrait';
-export type LinkMode = 'wifi_lan_hotspot' | 'hotspot' | 'network_ip';
+export type LinkMode = 'wifi_lan_hotspot' | 'hotspot' | 'wifi';
 export type WifiHotspotMode = 'auto' | 'always_on' | 'manual';
+export type AppLanguage = 'vi' | 'en' | 'zh';
+export type YoutubeVideoQuality = '720p' | '1080p';
+
+export interface VisibleTabsConfig {
+  karaoke: boolean;
+  youtube: boolean;
+  soundcloud: boolean;
+  effects: boolean;
+}
 
 export interface InAppGeneralSettings {
+  deviceId: string;
+  visibleTabs: VisibleTabsConfig;
+  greetingText: string;
+  greetingTextColor: string;
+  greetingStrokeColor: string;
+  language: AppLanguage;
+  scoringEnabled: boolean;
+  disallowPrioritize: boolean;
+  showQrOnTv: boolean;
+  combinedSearch: boolean;
+  hddPath: string;
+  hddMounted: boolean;
+  customHddFolderName: string;
+  youtubeQuality: YoutubeVideoQuality;
   keyboardType: AppKeyboardType;
   touchOrientation: TouchOrientation;
   autoStartOnBoot: boolean;
-  bootDelaySec: number; // 0 to 50
-  defaultVolume: number; // 0 to 15
-  maxVolume: number; // 10 to 15
+  bootDelaySec: number; // 0 to 60
+  defaultVolume: number; // 0 to 30 (%)
+  maxVolume: number; // 30 to 100 (%)
   roomControlIp: string;
   requirePasscode: boolean;
+  passcode: string; // 5 digits
   linkMode: LinkMode;
   wifiHotspotMode: WifiHotspotMode;
-  wifiPassword: string;
+  deviceName: string;
+  wifiPassword: string; // 8 chars
 }

@@ -9,15 +9,19 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { QRCodeSVG } from 'qrcode.react';
 import { useEffect, useState } from 'react';
 import { WALLPAPER_PRESETS } from '../data/defaults';
 import type {
   DemoSettings,
   DemoSong,
+  InAppGeneralSettings,
   KaraokeEffectItem,
   TvBannerItem,
 } from '../types';
+import { loadInAppGeneralSettings } from './InAppSettingsOverlay';
 import { KaraokeEffectOverlay } from './KaraokeEffectOverlay';
+import { ScoreStageOverlay } from './ScoreStageOverlay';
 
 interface TVOutMonitorProps {
   settings: DemoSettings;
@@ -47,6 +51,72 @@ export function TVOutMonitor({
   const [bannerIndex, setBannerIndex] = useState(0);
   const [tvMuted, setTvMuted] = useState(true);
   const [thumbErr, setThumbErr] = useState(false);
+  const [inAppSettings, setInAppSettings] = useState<InAppGeneralSettings>(() =>
+    loadInAppGeneralSettings()
+  );
+  const [showGreetingRun, setShowGreetingRun] = useState(false);
+  const [greetingCycle, setGreetingCycle] = useState(0);
+  const [scorePopup, setScorePopup] = useState<number | null>(null);
+
+  useEffect(() => {
+    const syncSettings = (ev: Event) => {
+      const detail = (ev as CustomEvent<InAppGeneralSettings>).detail;
+      setInAppSettings(detail ?? loadInAppGeneralSettings());
+    };
+    const onScore = (ev: Event) => {
+      const detail = (ev as CustomEvent<number | null>).detail;
+      setScorePopup(typeof detail === 'number' ? detail : null);
+    };
+    window.addEventListener('kbox-inapp-settings-changed', syncSettings);
+    window.addEventListener('kbox-score-popup', onScore);
+    window.addEventListener('storage', syncSettings);
+    return () => {
+      window.removeEventListener('kbox-inapp-settings-changed', syncSettings);
+      window.removeEventListener('kbox-score-popup', onScore);
+      window.removeEventListener('storage', syncSettings);
+    };
+  }, []);
+
+  // Greeting marquee on TV frame: runs 30s right->left, repeats after 30s gap, triggered on Settings exit
+  useEffect(() => {
+    let hideTimer: ReturnType<typeof setTimeout> | null = null;
+    let repeatTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const clearTimers = () => {
+      if (hideTimer) clearTimeout(hideTimer);
+      if (repeatTimer) clearTimeout(repeatTimer);
+      hideTimer = null;
+      repeatTimer = null;
+    };
+
+    const startRun = () => {
+      clearTimers();
+      const latest = loadInAppGeneralSettings();
+      if (!latest.greetingText.trim()) {
+        setShowGreetingRun(false);
+        return;
+      }
+      setInAppSettings(latest);
+      setGreetingCycle((n) => n + 1);
+      setShowGreetingRun(true);
+      hideTimer = setTimeout(() => {
+        setShowGreetingRun(false);
+        repeatTimer = setTimeout(startRun, 30_000);
+      }, 30_000);
+    };
+
+    const onTrigger = () => startRun();
+    window.addEventListener('kbox-greeting-trigger', onTrigger);
+
+    if (loadInAppGeneralSettings().greetingText.trim()) {
+      startRun();
+    }
+
+    return () => {
+      window.removeEventListener('kbox-greeting-trigger', onTrigger);
+      clearTimers();
+    };
+  }, []);
 
   const activeWallpaper =
     settings.customWallpaperUrl ??
@@ -88,7 +158,7 @@ export function TVOutMonitor({
               {currentSong
                 ? `Đang xuất bài hát: ${currentSong.title}`
                 : activeBanner
-                ? `Đang trình chiếu Banner bài mới (${(bannerIndex % tvBanners.length) + 1}/${tvBanners.length})`
+                ? 'Đang trình chiếu Banner TV'
                 : 'Chưa có banner bài hát mới'}
             </div>
           </div>
@@ -113,24 +183,12 @@ export function TVOutMonitor({
           <div className="relative aspect-video w-full overflow-hidden rounded-md bg-black">
             {!currentSong ? (
               activeBanner ? (
-                <>
-                  <img
-                    key={`hdmi-banner-${activeBanner.id}`}
-                    src={activeBanner.mediaUrl}
-                    alt={activeBanner.title}
-                    className="h-full w-full bg-black object-contain transition-opacity duration-500"
-                  />
-                  <div className="pointer-events-none absolute inset-x-0 bottom-0 flex items-end justify-between gap-2 bg-gradient-to-t from-black/85 via-black/35 to-transparent px-3.5 pb-2.5 pt-8">
-                    <span className="truncate font-display text-xs sm:text-sm font-bold text-white drop-shadow">
-                      {activeBanner.title}
-                    </span>
-                    {tvBanners.length > 1 && (
-                      <span className="rounded bg-black/55 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-slate-200 shrink-0">
-                        {(bannerIndex % tvBanners.length) + 1}/{tvBanners.length}
-                      </span>
-                    )}
-                  </div>
-                </>
+                <img
+                  key={`hdmi-banner-${activeBanner.id}`}
+                  src={activeBanner.mediaUrl}
+                  alt=""
+                  className="h-full w-full bg-black object-contain transition-opacity duration-500"
+                />
               ) : (
                 <div className="flex h-full w-full flex-col items-center justify-center gap-2 bg-[#07080B] p-4 text-center">
                   <ImageIcon size={24} className="text-slate-500" />
@@ -175,12 +233,12 @@ export function TVOutMonitor({
               )
             ) : currentSong.sourceType === 'SOUNDCLOUD' ? (
               <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden p-4 text-center">
-                {activeWallpaper && (
+                {(currentSong.thumbnailUrl || activeWallpaper) && (
                   <img
-                    src={activeWallpaper}
+                    src={currentSong.thumbnailUrl || activeWallpaper || undefined}
                     alt=""
                     referrerPolicy="no-referrer"
-                    className="absolute inset-0 h-full w-full object-cover opacity-35"
+                    className="absolute inset-0 h-full w-full object-cover opacity-45"
                   />
                 )}
                 <div className="absolute inset-0 bg-black/55" />
@@ -231,6 +289,48 @@ export function TVOutMonitor({
               isPlaying={currentSong ? isPlaying : tvBannerPlaying}
               className="z-[5]"
             />
+
+            {/* Greeting marquee on TV frame — layered BELOW the QR card (z-10 < z-20) */}
+            {showGreetingRun && inAppSettings.greetingText.trim() && (
+              <div className="pointer-events-none absolute inset-x-0 top-2.5 z-10 overflow-hidden bg-black/45 py-1.5">
+                <div
+                  key={greetingCycle}
+                  className="animate-kbox-marquee whitespace-nowrap text-base sm:text-lg font-extrabold tracking-wide"
+                  style={{
+                    color: inAppSettings.greetingTextColor || '#FCD34D',
+                    textShadow: `-1.5px -1.5px 0 ${inAppSettings.greetingStrokeColor || '#000000'}, 1.5px -1.5px 0 ${inAppSettings.greetingStrokeColor || '#000000'}, -1.5px 1.5px 0 ${inAppSettings.greetingStrokeColor || '#000000'}, 1.5px 1.5px 0 ${inAppSettings.greetingStrokeColor || '#000000'}, 0 -1.5px 0 ${inAppSettings.greetingStrokeColor || '#000000'}, 0 1.5px 0 ${inAppSettings.greetingStrokeColor || '#000000'}, -1.5px 0 0 ${inAppSettings.greetingStrokeColor || '#000000'}, 1.5px 0 0 ${inAppSettings.greetingStrokeColor || '#000000'}`,
+                  }}
+                >
+                  {inAppSettings.greetingText.trim()}
+                </div>
+              </div>
+            )}
+
+            {/* TV QR code for phone song selection (top-left corner, always ON TOP of greeting marquee) */}
+            {inAppSettings.showQrOnTv && (
+              <div className="pointer-events-none absolute top-2.5 left-2.5 z-20 flex flex-col items-center gap-0.5 rounded-md bg-white p-1 shadow-xl ring-1 ring-black/10">
+                <QRCodeSVG
+                  value={`${
+                    typeof window !== 'undefined' ? window.location.origin : ''
+                  }/?room=${inAppSettings.deviceId}${
+                    inAppSettings.requirePasscode
+                      ? `&code=${inAppSettings.passcode}`
+                      : ''
+                  }`}
+                  size={39}
+                />
+                {inAppSettings.requirePasscode && (
+                  <div className="font-mono text-[7px] font-bold leading-none text-slate-900">
+                    {inAppSettings.passcode}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Dynamic animated scoring stage overlay on TV Out */}
+            {scorePopup !== null && (
+              <ScoreStageOverlay score={scorePopup} compact />
+            )}
           </div>
         </div>
         {/* Subtle TV stand base */}

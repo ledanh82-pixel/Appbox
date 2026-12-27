@@ -149,7 +149,7 @@ const NAV_ITEMS: { id: StudioTab; label: string }[] = [
 export default function App() {
   const [state, setState] = useState<AppStudioState>(loadInitialState);
   const [activeTab, setActiveTab] = useState<StudioTab>('preview');
-  const [screenMode, setScreenMode] = useState<TVScreenMode>('boot');
+  const [screenMode, setScreenMode] = useState<TVScreenMode>('home');
   const [catalogFilter, setCatalogFilter] = useState<CatalogFilter>('ALL');
 
   const [searchQuery, setSearchQuery] = useState('KARAOKE ');
@@ -559,7 +559,6 @@ export default function App() {
         setScreenMode('home');
       } else if (e.key === 'Escape') {
         if (screenMode === 'player') setScreenMode('home');
-        else if (screenMode === 'home') setScreenMode('boot');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -668,7 +667,7 @@ export default function App() {
           type="button"
           onClick={() => {
             setActiveTab('preview');
-            setScreenMode('boot');
+            setScreenMode('home');
           }}
           className="font-display text-base sm:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0"
         >
@@ -959,7 +958,7 @@ export default function App() {
                   setQueueIds(DEFAULT_QUEUE_IDS);
                   setFavoriteIds(DEFAULT_FAV_IDS);
                   setCurrentSongId(null);
-                  setScreenMode('boot');
+                  setScreenMode('home');
                   notify('Đã đặt lại toàn bộ thiết lập về mặc định.');
                 }}
                 onNotify={notify}
@@ -1045,6 +1044,9 @@ export default function App() {
               tvBanners={tvBanners}
               onAddTvBanners={handleAddTvBanners}
               onDeleteTvBanner={handleDeleteTvBanner}
+              customEffects={customEffects}
+              onAddCustomEffect={handleAddCustomEffect}
+              onDeleteCustomEffect={handleDeleteCustomEffect}
             />
           </div>
         )}

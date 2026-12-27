@@ -23,7 +23,8 @@ data class KaraokeSong(
     val sourceType: SourceType,
     val mediaUrl: String = "",
     val youtubeId: String = "",
-    val durationSec: Int = 240
+    val durationSec: Int = 240,
+    val thumbnailUrl: String = ""
 )
 
 fun formatDuration(sec: Int): String {

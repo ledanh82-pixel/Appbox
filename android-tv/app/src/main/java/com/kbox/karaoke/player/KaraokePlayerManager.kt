@@ -3,6 +3,7 @@ package com.kbox.karaoke.player
 import android.content.Context
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.exoplayer.ExoPlayer
@@ -12,10 +13,12 @@ import androidx.media3.exoplayer.ExoPlayer
  * - Phát luồng video/audio trực tiếp (Server MP4/HLS, YouTube stream đã giải mã, SoundCloud)
  * - Không logo YouTube, không nút "Video khác", không quảng cáo WebView
  * - Hỗ trợ chuyển Track 1 (Beat) / Track 2 (Có lời) và chỉnh âm lượng theo bước 5%
+ * - Tự động báo lỗi bản quyền / không phát được để qua bài tiếp theo
  */
 class KaraokePlayerManager(
     context: Context,
-    private val onSongEnded: () -> Unit = {}
+    private val onSongEnded: () -> Unit = {},
+    private val onPlaybackError: (String) -> Unit = {}
 ) {
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setHandleAudioBecomingNoisy(true)
@@ -34,6 +37,10 @@ class KaraokePlayerManager(
                 if (playbackState == Player.STATE_ENDED) {
                     onSongEnded()
                 }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                onPlaybackError(error.errorCodeName.ifBlank { "Lỗi phát video" })
             }
         })
     }

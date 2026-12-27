@@ -21,6 +21,8 @@ import {
 import type {
   CustomStageMedia,
   DemoSong,
+  EffectBlendMode,
+  KaraokeEffectItem,
   SourceType,
   TvBannerItem,
   VocalMode,
@@ -52,7 +54,8 @@ export type CatalogFilter =
   | 'SOUNDCLOUD'
   | 'LATEST'
   | 'DEMO'
-  | 'TV_BANNER';
+  | 'TV_BANNER'
+  | 'ADD_EFFECT';
 
 interface SongCatalogPanelProps {
   songs: DemoSong[];
@@ -76,6 +79,9 @@ interface SongCatalogPanelProps {
   tvBanners?: TvBannerItem[];
   onAddTvBanners?: (items: TvBannerItem[], fileMap?: Record<string, File>) => void;
   onDeleteTvBanner?: (id: string) => void;
+  customEffects?: KaraokeEffectItem[];
+  onAddCustomEffect?: (effect: KaraokeEffectItem) => void;
+  onDeleteCustomEffect?: (id: string) => void;
 }
 
 const EMPTY_FORM: DemoSong = {
@@ -120,6 +126,9 @@ export function SongCatalogPanel({
   tvBanners = [],
   onAddTvBanners,
   onDeleteTvBanner,
+  customEffects = [],
+  onAddCustomEffect,
+  onDeleteCustomEffect,
 }: SongCatalogPanelProps) {
   const [query, setQuery] = useState('');
   const [editingSong, setEditingSong] = useState<DemoSong | null>(null);
@@ -136,9 +145,57 @@ export function SongCatalogPanel({
   );
   const [videoPosterUrl, setVideoPosterUrl] = useState<string>(loadVideoPosterUrl);
   const [posterUrlInput, setPosterUrlInput] = useState('');
+  const [fxName, setFxName] = useState('');
+  const [fxUrl, setFxUrl] = useState('');
+  const [fxKind, setFxKind] = useState<'video' | 'image'>('video');
+  const [fxBlend, setFxBlend] = useState<EffectBlendMode>('screen');
   const demoFileInputRef = useRef<HTMLInputElement>(null);
   const posterFileInputRef = useRef<HTMLInputElement>(null);
   const bannerFileInputRef = useRef<HTMLInputElement>(null);
+  const effectFileInputRef = useRef<HTMLInputElement>(null);
+
+  const handleUploadCustomEffectFile = (file: File | undefined) => {
+    if (!file || !onAddCustomEffect) return;
+    const isVideo =
+      file.type.startsWith('video/') || /\.(webm|mp4|mov)$/i.test(file.name);
+    const isWebm = file.type === 'video/webm' || /\.webm$/i.test(file.name);
+    const isAlphaImg =
+      file.type === 'image/gif' ||
+      file.type === 'image/webp' ||
+      file.type === 'image/png';
+    const url = URL.createObjectURL(file);
+    const cleanName = fxName.trim() || file.name.replace(/\.[^.]+$/, '').slice(0, 28);
+    onAddCustomEffect({
+      id: `fx-custom-${Date.now()}`,
+      name: cleanName,
+      kind: isVideo ? 'video' : 'image',
+      mediaUrl: url,
+      blendMode: isWebm || isAlphaImg ? 'normal' : fxBlend,
+      accentColor: '#A855F7',
+      isCustom: true,
+    });
+    setFxName('');
+    setFxUrl('');
+    onNotify(`Đã thêm kỹ xảo: ${cleanName}`);
+  };
+
+  const handleSaveCustomEffectUrl = () => {
+    const trimmed = fxUrl.trim();
+    if (!trimmed || !onAddCustomEffect) return;
+    const cleanName = fxName.trim() || 'Kỹ xảo tùy chỉnh';
+    onAddCustomEffect({
+      id: `fx-custom-${Date.now()}`,
+      name: cleanName,
+      kind: fxKind,
+      mediaUrl: trimmed,
+      blendMode: fxBlend,
+      accentColor: '#A855F7',
+      isCustom: true,
+    });
+    setFxName('');
+    setFxUrl('');
+    onNotify(`Đã thêm kỹ xảo: ${cleanName}`);
+  };
 
   const youtubeSongs = useMemo(
     () => songs.filter((s) => s.sourceType === 'YOUTUBE'),
@@ -278,6 +335,7 @@ export function SongCatalogPanel({
               { id: 'LATEST', label: `Mới cập nhật (${counts.latest})` },
               { id: 'DEMO', label: `Video/Ảnh Demo (${previewDemoMedia ? 1 : 0})` },
               { id: 'TV_BANNER', label: `Banner TV (${tvBanners.length})` },
+              { id: 'ADD_EFFECT', label: `Thêm kỹ xảo (${customEffects.length})` },
             ] as { id: CatalogFilter; label: string }[]
           ).map((tab) => (
             <button
@@ -733,6 +791,116 @@ export function SongCatalogPanel({
                       </button>
                     )}
                   </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : activeFilter === 'ADD_EFFECT' ? (
+        <div className="space-y-4 rounded-xl bg-[#13161B] p-4 ring-1 ring-white/8">
+          <div className="space-y-1">
+            <h3 className="text-sm font-bold text-white">Thêm kỹ xảo video / GIF</h3>
+            <p className="text-xs text-slate-400">
+              Kỹ xảo được thêm tại đây sẽ hiển thị trong mục <strong className="text-white">HIỆU ỨNG</strong> và tự tắt sau 5 giây khi kích hoạt.
+            </p>
+          </div>
+
+          <div className="grid gap-3 rounded-lg bg-[#0B0D10] p-3.5 ring-1 ring-white/10">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="text"
+                value={fxName}
+                onChange={(e) => setFxName(e.target.value)}
+                placeholder="Tên kỹ xảo (vd: Bướm bay, Pháo hoa vàng)"
+                className="min-w-[180px] flex-1 rounded-lg bg-black/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 ring-1 ring-white/15 focus:outline-none"
+              />
+              <button
+                type="button"
+                onClick={() => effectFileInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-purple-600/25 px-3 py-2 text-xs font-semibold text-purple-200 ring-1 ring-purple-400/35 hover:bg-purple-600/35 whitespace-nowrap"
+              >
+                <Upload size={13} />
+                <span>Chọn file (.webm / .mp4 / .gif)</span>
+              </button>
+              <input
+                ref={effectFileInputRef}
+                type="file"
+                accept="video/webm,video/mp4,image/gif,image/webp,image/png"
+                className="hidden"
+                onChange={(e) => {
+                  handleUploadCustomEffectFile(e.target.files?.[0]);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="url"
+                value={fxUrl}
+                onChange={(e) => setFxUrl(e.target.value)}
+                placeholder="Hoặc dán link trực tiếp (.webm / .mp4 / .gif)..."
+                className="min-w-[200px] flex-1 rounded-lg bg-black/60 px-3 py-2 text-xs text-white placeholder:text-slate-500 ring-1 ring-white/15 focus:outline-none"
+              />
+              <select
+                value={fxKind}
+                onChange={(e) => setFxKind(e.target.value as 'video' | 'image')}
+                aria-label="Loại kỹ xảo"
+                className="rounded-lg bg-black/60 px-2.5 py-2 text-xs text-slate-200 ring-1 ring-white/15 focus:outline-none"
+              >
+                <option value="video">Video ngắn</option>
+                <option value="image">Ảnh động GIF</option>
+              </select>
+              <select
+                value={fxBlend}
+                onChange={(e) => setFxBlend(e.target.value as EffectBlendMode)}
+                aria-label="Chế độ hòa trộn"
+                className="rounded-lg bg-black/60 px-2.5 py-2 text-xs text-slate-200 ring-1 ring-white/15 focus:outline-none"
+              >
+                <option value="screen">Tách nền đen (Screen)</option>
+                <option value="normal">Trong suốt sẵn (Alpha)</option>
+              </select>
+              <button
+                type="button"
+                disabled={!fxUrl.trim()}
+                onClick={handleSaveCustomEffectUrl}
+                style={{ backgroundColor: accentColor }}
+                className="inline-flex items-center gap-1 rounded-lg px-4 py-2 text-xs font-bold text-white hover:opacity-90 disabled:opacity-40 whitespace-nowrap"
+              >
+                <Plus size={13} />
+                <span>Lưu kỹ xảo</span>
+              </button>
+            </div>
+          </div>
+
+          {customEffects.length === 0 ? (
+            <div className="rounded-lg border border-dashed border-white/15 py-8 text-center text-xs text-slate-400">
+              Chưa có kỹ xảo tùy chỉnh nào. Tải file hoặc dán link phía trên để thêm vào mục HIỆU ỨNG.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {customEffects.map((fx) => (
+                <div
+                  key={fx.id}
+                  className="flex items-center justify-between gap-2 rounded-lg bg-[#0B0D10] p-3 ring-1 ring-white/10"
+                >
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-xs font-semibold text-white">
+                      {fx.name}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {fx.kind === 'video' ? 'Video' : 'GIF/Ảnh'} ·{' '}
+                      {fx.blendMode === 'screen' ? 'Screen' : 'Alpha'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onDeleteCustomEffect?.(fx.id)}
+                    className="rounded-md bg-rose-500/15 p-1.5 text-rose-300 hover:bg-rose-500/25"
+                    aria-label="Xóa kỹ xảo"
+                  >
+                    <Trash2 size={13} />
+                  </button>
                 </div>
               ))}
             </div>

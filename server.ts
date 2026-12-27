@@ -1,4 +1,5 @@
 import express from 'express';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer as createViteServer } from 'vite';
@@ -243,6 +244,138 @@ async function fetchYoutubeSearch(
   }
 }
 
+interface SoundCloudSearchItem {
+  id: string;
+  title: string;
+  artist: string;
+  permalinkUrl: string;
+  artworkUrl: string;
+  durationSec: number;
+  playCount: number;
+}
+
+const SC_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
+let cachedScClientId: string | null = null;
+let cachedScClientIdExpiresAt = 0;
+const scSearchCache = new Map<
+  string,
+  { expiresAt: number; results: SoundCloudSearchItem[] }
+>();
+
+async function getSoundCloudClientId(forceRefresh = false): Promise<string> {
+  if (!forceRefresh && cachedScClientId && cachedScClientIdExpiresAt > Date.now()) {
+    return cachedScClientId;
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 9000);
+  try {
+    const res = await fetch('https://soundcloud.com/search/sounds?q=viet+nam', {
+      headers: { 'User-Agent': SC_UA, 'Accept-Language': 'vi-VN,vi;q=0.9,en;q=0.7' },
+      signal: controller.signal,
+    });
+    if (!res.ok) throw new Error(`SoundCloud HTTP ${res.status}`);
+    const html = await res.text();
+    const bundles = Array.from(
+      new Set(
+        html.match(/https:\/\/a-v2\.sndcdn\.com\/assets\/[a-zA-Z0-9-]+\.js/g) ?? []
+      )
+    ).reverse();
+    for (const bundleUrl of bundles.slice(0, 6)) {
+      const jsRes = await fetch(bundleUrl, {
+        headers: { 'User-Agent': SC_UA },
+        signal: controller.signal,
+      });
+      if (!jsRes.ok) continue;
+      const jsText = await jsRes.text();
+      const match = jsText.match(/client_id:"([a-zA-Z0-9]{20,40})"/);
+      if (match?.[1]) {
+        cachedScClientId = match[1];
+        cachedScClientIdExpiresAt = Date.now() + 6 * 60 * 60 * 1000;
+        return match[1];
+      }
+    }
+    throw new Error('Không lấy được client_id công khai từ SoundCloud.');
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function fetchSoundCloudSearch(
+  query: string
+): Promise<SoundCloudSearchItem[]> {
+  const key = query.toLowerCase();
+  const cached = scSearchCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.results;
+  }
+
+  const runApiSearch = async (clientId: string) => {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 9000);
+    try {
+      const apiUrl = `https://api-v2.soundcloud.com/search/tracks?q=${encodeURIComponent(
+        query
+      )}&client_id=${encodeURIComponent(clientId)}&limit=20&offset=0`;
+      const res = await fetch(apiUrl, {
+        headers: { 'User-Agent': SC_UA },
+        signal: controller.signal,
+      });
+      return res;
+    } finally {
+      clearTimeout(timeout);
+    }
+  };
+
+  let clientId = await getSoundCloudClientId(false);
+  let res = await runApiSearch(clientId);
+  if (res.status === 401 || res.status === 403) {
+    clientId = await getSoundCloudClientId(true);
+    res = await runApiSearch(clientId);
+  }
+  if (!res.ok) {
+    throw new Error(`SoundCloud API HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    collection?: Array<{
+      id?: number;
+      title?: string;
+      permalink_url?: string;
+      artwork_url?: string | null;
+      duration?: number;
+      playback_count?: number;
+      user?: { username?: string; avatar_url?: string | null };
+    }>;
+  };
+  const results: SoundCloudSearchItem[] = [];
+  for (const item of data.collection ?? []) {
+    const permalinkUrl = (item.permalink_url ?? '').trim();
+    const title = (item.title ?? '').trim();
+    if (!permalinkUrl.startsWith('https://soundcloud.com/') || !title) continue;
+    const rawArt = item.artwork_url || item.user?.avatar_url || '';
+    const artworkUrl = rawArt ? rawArt.replace('-large.', '-t500x500.') : '';
+    results.push({
+      id: `sc-live-${item.id ?? results.length}`,
+      title,
+      artist: item.user?.username?.trim() || 'SoundCloud',
+      permalinkUrl,
+      artworkUrl,
+      durationSec: Math.max(1, Math.round((item.duration ?? 240000) / 1000)),
+      playCount: typeof item.playback_count === 'number' ? item.playback_count : 0,
+    });
+  }
+
+  if (scSearchCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = scSearchCache.keys().next().value;
+    if (oldestKey) scSearchCache.delete(oldestKey);
+  }
+  scSearchCache.set(key, {
+    expiresAt: Date.now() + CACHE_TTL_MS,
+    results,
+  });
+  return results;
+}
+
 async function startServer() {
   const app = express();
   const port = Number(process.env.PORT) || 3000;
@@ -263,6 +396,21 @@ async function startServer() {
       const message =
         err instanceof Error ? err.message : 'Không thể tìm kiếm YouTube lúc này.';
       res.status(502).json({ error: message, results: [], filteredOutCount: 0 });
+    }
+  });
+
+  app.get('/api/soundcloud/search', async (req, res) => {
+    const raw = typeof req.query.q === 'string' ? req.query.q.trim() : '';
+    const cleaned = raw.replace(/\bkaraoke\b/gi, '').replace(/\s+/g, ' ').trim();
+    const safeQuery = (cleaned || 'nhac viet lofi remix').slice(0, 120);
+
+    try {
+      const results = await fetchSoundCloudSearch(safeQuery);
+      res.json({ query: safeQuery, results });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Không thể tìm kiếm SoundCloud lúc này.';
+      res.status(502).json({ error: message, results: [] });
     }
   });
 
@@ -334,6 +482,88 @@ async function startServer() {
       res.status(502).json({ error: message });
     } finally {
       clearTimeout(timeout);
+    }
+  });
+
+  function getLocalLanIp(): string {
+    const nets = os.networkInterfaces();
+    for (const name of Object.keys(nets)) {
+      const entries = nets[name];
+      if (!entries) continue;
+      for (const info of entries) {
+        if (info.family === 'IPv4' && !info.internal) {
+          return info.address;
+        }
+      }
+    }
+    return '127.0.0.1';
+  }
+
+  async function fetchPublicWanIp(timeoutMs = 3500): Promise<string> {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch('https://api.ipify.org?format=json', {
+        signal: controller.signal,
+      });
+      if (!res.ok) return '';
+      const data = (await res.json()) as { ip?: unknown };
+      return typeof data?.ip === 'string' ? data.ip.trim() : '';
+    } catch {
+      return '';
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  app.get('/api/network/info', async (_req, res) => {
+    const lanIp = getLocalLanIp();
+    const wanIp = await fetchPublicWanIp(3500);
+    res.json({
+      lanIp,
+      wanIp: wanIp || 'Không xác định',
+    });
+  });
+
+  app.get('/api/network/diagnose', async (_req, res) => {
+    const lanIp = getLocalLanIp();
+    const started = Date.now();
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    try {
+      const probe = await fetch('https://api.ipify.org?format=json', {
+        signal: controller.signal,
+        headers: { 'Cache-Control': 'no-cache' },
+      });
+      const latencyMs = Date.now() - started;
+      if (!probe.ok) {
+        return res.json({
+          ok: false,
+          message: 'Đang có sự cố về mạng',
+          lanIp,
+          wanIp: 'Không xác định',
+          latencyMs,
+        });
+      }
+      const data = (await probe.json()) as { ip?: unknown };
+      const wanIp = typeof data?.ip === 'string' ? data.ip.trim() : '';
+      res.json({
+        ok: Boolean(wanIp),
+        message: wanIp ? 'Không có sự cố' : 'Đang có sự cố về mạng',
+        lanIp,
+        wanIp: wanIp || 'Không xác định',
+        latencyMs,
+      });
+    } catch {
+      res.json({
+        ok: false,
+        message: 'Đang có sự cố về mạng',
+        lanIp,
+        wanIp: 'Không xác định',
+        latencyMs: Date.now() - started,
+      });
+    } finally {
+      clearTimeout(timer);
     }
   });
 

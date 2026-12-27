@@ -23,6 +23,7 @@ import {
   X,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { getAppStrings } from '../utils/i18n';
 import {
   formatDuration,
   searchSongsSmart,
@@ -40,6 +41,7 @@ import type {
   TVScreenMode,
 } from '../types';
 import { SquareAppIcon } from './AppIconPreview';
+import { ScoreStageOverlay } from './ScoreStageOverlay';
 import {
   IN_APP_SETTINGS_KEY,
   InAppSettingsOverlay,
@@ -71,7 +73,7 @@ import {
   VIDEO_POSTER_EVENT,
 } from '../utils/videoPosterStore';
 
-const EFFECT_AUTO_OFF_SECONDS = 20;
+const EFFECT_AUTO_OFF_SECONDS = 5;
 const SOUNDCLOUD_URL_RE = /^https?:\/\/(?:www\.|m\.|on\.)?soundcloud\.com\/.+/i;
 
 function isSoundCloudUrl(raw: string): boolean {
@@ -212,7 +214,7 @@ export function TVPreviewStage({
   const [clockText, setClockText] = useState('20:15');
   const [pickerSource, setPickerSource] = useState<
     'SERVER' | 'YOUTUBE' | 'SOUNDCLOUD' | 'EFFECTS' | null
-  >(null);
+  >(() => (loadInAppGeneralSettings().visibleTabs.karaoke ? 'SERVER' : null));
   const [showAddEffectForm, setShowAddEffectForm] = useState(false);
   const [newEffectName, setNewEffectName] = useState('');
   const [newEffectUrl, setNewEffectUrl] = useState('');
@@ -223,6 +225,10 @@ export function TVPreviewStage({
   const [liveYtError, setLiveYtError] = useState<string | null>(null);
   const [liveYtFilteredCount, setLiveYtFilteredCount] = useState(0);
   const [ytSearchNonce, setYtSearchNonce] = useState(0);
+  const [liveScResults, setLiveScResults] = useState<DemoSong[]>([]);
+  const [liveScLoading, setLiveScLoading] = useState(false);
+  const [liveScError, setLiveScError] = useState<string | null>(null);
+  const [scSearchNonce, setScSearchNonce] = useState(0);
   const [ytPlayerConfig, setYtPlayerConfig] = useState<YoutubePlayerModeConfig>(
     loadYoutubePlayerConfig
   );
@@ -232,6 +238,13 @@ export function TVPreviewStage({
   const [showVolumeOsd, setShowVolumeOsd] = useState(false);
   const [ytThumbErr, setYtThumbErr] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
+  const [copyrightSkipNotice, setCopyrightSkipNotice] = useState<string | null>(null);
+  const autoSkipTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const skippedSongIdRef = useRef<string | null>(null);
+  const onNextSongRef = useRef(onNextSong);
+  const queueLenRef = useRef(queue.length);
+  onNextSongRef.current = onNextSong;
+  queueLenRef.current = queue.length;
   const [effectSecondsLeft, setEffectSecondsLeft] = useState<number | null>(null);
   const [effectRunToken, setEffectRunToken] = useState(0);
   const [showAppDrawer, setShowAppDrawer] = useState(false);
@@ -276,6 +289,24 @@ export function TVPreviewStage({
   const [inAppSettings, setInAppSettings] = useState<InAppGeneralSettings>(
     loadInAppGeneralSettings
   );
+  const [scorePopup, setScorePopup] = useState<number | null>(null);
+  const [standbyActive, setStandbyActive] = useState(false);
+  const t = useMemo(
+    () => getAppStrings(inAppSettings.language),
+    [inAppSettings.language]
+  );
+
+  // Greeting marquee runs exclusively on the TV Out screen (TVOutMonitor)
+
+  // Auto-hide random scoring popup after 5s and mirror to TV Out HDMI screen
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent('kbox-score-popup', { detail: scorePopup })
+    );
+    if (scorePopup === null) return;
+    const timer = setTimeout(() => setScorePopup(null), 5000);
+    return () => clearTimeout(timer);
+  }, [scorePopup]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const effectFileInputRef = useRef<HTMLInputElement>(null);
@@ -295,6 +326,9 @@ export function TVPreviewStage({
   useEffect(() => {
     try {
       localStorage.setItem(IN_APP_SETTINGS_KEY, JSON.stringify(inAppSettings));
+      window.dispatchEvent(
+        new CustomEvent('kbox-inapp-settings-changed', { detail: inAppSettings })
+      );
     } catch {
       // Ignore storage quota errors
     }
@@ -317,25 +351,60 @@ export function TVPreviewStage({
     };
   }, []);
 
+  const triggerAutoSkipCopyright = (songId: string, reason: string) => {
+    if (skippedSongIdRef.current === songId) return;
+    skippedSongIdRef.current = songId;
+    if (autoSkipTimerRef.current) clearTimeout(autoSkipTimerRef.current);
+
+    if (queueLenRef.current > 0) {
+      setCopyrightSkipNotice(`${reason} Đang tự động qua bài tiếp theo...`);
+      autoSkipTimerRef.current = setTimeout(() => {
+        setCopyrightSkipNotice(null);
+        onNextSongRef.current();
+      }, 1600);
+    } else {
+      setCopyrightSkipNotice(`${reason} Vui lòng chọn bài khác trong danh sách.`);
+    }
+  };
+
   useEffect(() => {
     setAutoFallbackActive(false);
+    setCopyrightSkipNotice(null);
+    skippedSongIdRef.current = null;
+    if (autoSkipTimerRef.current) {
+      clearTimeout(autoSkipTimerRef.current);
+      autoSkipTimerRef.current = null;
+    }
+
     if (
       !currentSong ||
       currentSong.sourceType !== 'YOUTUBE' ||
-      !currentSong.youtubeId.trim() ||
-      ytPlayerConfig.mode === 'exoplayer' ||
-      !ytPlayerConfig.autoFallbackToExo
+      !currentSong.youtubeId.trim()
     ) {
       return;
     }
     const id = currentSong.youtubeId.trim();
-    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;
+    const songId = currentSong.id;
+    const hasDirectFallback = Boolean(currentSong.fallbackMediaUrl?.trim());
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) {
+      if (!hasDirectFallback) {
+        triggerAutoSkipCopyright(songId, 'Mã video không hợp lệ.');
+      }
+      return;
+    }
+
     let cancelled = false;
     fetch(`/api/youtube/check-embed?ids=${encodeURIComponent(id)}`)
       .then((res) => (res.ok ? res.json() : null))
       .then((data: { results?: Record<string, boolean> } | null) => {
-        if (!cancelled && data?.results && data.results[id] === false) {
+        if (cancelled || !data?.results || data.results[id] !== false) return;
+        if (ytPlayerConfig.autoFallbackToExo && hasDirectFallback) {
           setAutoFallbackActive(true);
+        } else {
+          triggerAutoSkipCopyright(
+            songId,
+            'Video có bản quyền hoặc bị chủ kênh chặn phát.'
+          );
         }
       })
       .catch(() => {
@@ -344,7 +413,47 @@ export function TVPreviewStage({
     return () => {
       cancelled = true;
     };
-  }, [currentSong?.id, currentSong?.youtubeId, currentSong?.sourceType, ytPlayerConfig.mode, ytPlayerConfig.autoFallbackToExo]);
+  }, [currentSong?.id, currentSong?.youtubeId, currentSong?.sourceType, currentSong?.fallbackMediaUrl, ytPlayerConfig.mode, ytPlayerConfig.autoFallbackToExo]);
+
+  // Listen to YouTube IFrame postMessage errors (100/101/150/152/153 = copyright/blocked/removed)
+  useEffect(() => {
+    const onMessage = (event: MessageEvent) => {
+      if (!currentSong || currentSong.sourceType !== 'YOUTUBE') return;
+      if (
+        typeof event.origin === 'string' &&
+        !event.origin.includes('youtube')
+      ) {
+        return;
+      }
+      let payload: { event?: string; info?: unknown } | null = null;
+      if (typeof event.data === 'string') {
+        try {
+          payload = JSON.parse(event.data) as { event?: string; info?: unknown };
+        } catch {
+          return;
+        }
+      } else if (event.data && typeof event.data === 'object') {
+        payload = event.data as { event?: string; info?: unknown };
+      }
+      if (!payload) return;
+      if (payload.event === 'onError') {
+        const code = Number(payload.info);
+        if ([100, 101, 150, 152, 153].includes(code)) {
+          triggerAutoSkipCopyright(
+            currentSong.id,
+            `Video có bản quyền / bị chặn phát (mã ${code}).`
+          );
+        } else if (code === 2 || code === 5) {
+          triggerAutoSkipCopyright(
+            currentSong.id,
+            `Không thể phát video YouTube (mã ${code}).`
+          );
+        }
+      }
+    };
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [currentSong?.id, currentSong?.sourceType]);
 
   useEffect(() => {
     if (tvBanners.length === 0) {
@@ -388,6 +497,11 @@ export function TVPreviewStage({
 
   const handleYoutubeIframeLoad = (frame: HTMLIFrameElement | null) => {
     if (!frame) return;
+    // Subscribe to YouTube IFrame API events so onError (copyright/blocked) is reported via postMessage
+    frame.contentWindow?.postMessage(
+      JSON.stringify({ event: 'listening', id: currentSong?.youtubeId || 'yt' }),
+      '*'
+    );
     disableYoutubeCaptions(frame);
     const enforce = (resume: boolean) => {
       if (!ytFrameRef.current) return;
@@ -479,6 +593,74 @@ export function TVPreviewStage({
     };
   }, [pickerSource, searchQuery, ytSearchNonce]);
 
+  // Live SoundCloud search when the SOUNDCLOUD tab is active
+  useEffect(() => {
+    if (pickerSource !== 'SOUNDCLOUD') return;
+    const raw = searchQuery.trim();
+    if (isSoundCloudUrl(raw)) return;
+    const cleaned = raw.replace(/\bkaraoke\b/gi, '').replace(/\s+/g, ' ').trim();
+    const effectiveQuery = cleaned || 'nhac viet lofi remix';
+
+    let cancelled = false;
+    const controller = new AbortController();
+    const delay = scSearchNonce > 0 ? 0 : 350;
+
+    const timer = setTimeout(async () => {
+      setLiveScLoading(true);
+      setLiveScError(null);
+      try {
+        const res = await fetch(
+          `/api/soundcloud/search?q=${encodeURIComponent(effectiveQuery)}`,
+          { signal: controller.signal }
+        );
+        if (!res.ok) {
+          throw new Error('Không thể tải kết quả từ SoundCloud.');
+        }
+        const data = (await res.json()) as {
+          results?: {
+            id: string;
+            title: string;
+            artist: string;
+            permalinkUrl: string;
+            artworkUrl: string;
+            durationSec: number;
+            playCount: number;
+          }[];
+        };
+        if (cancelled) return;
+        const mapped: DemoSong[] = (data.results ?? []).map((item, idx) => ({
+          id: item.id || `sc-live-${idx}`,
+          code: `SC-${String(idx + 1).padStart(2, '0')}`,
+          title: item.title,
+          singer: item.artist || 'SoundCloud',
+          author: item.artist || 'SoundCloud',
+          tone: 'NAM',
+          sourceType: 'SOUNDCLOUD',
+          mediaUrl: item.permalinkUrl,
+          youtubeId: '',
+          vocalMode: 'BEAT_ONLY',
+          durationSec: item.durationSec || 240,
+          updatedAt: new Date().toISOString().slice(0, 10),
+          playCount: item.playCount || 0,
+          thumbnailUrl: item.artworkUrl || undefined,
+        }));
+        setLiveScResults(mapped);
+      } catch (err) {
+        if (cancelled) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setLiveScError('Không kết nối được tìm kiếm SoundCloud trực tiếp — đang hiển thị danh sách sẵn có.');
+      } finally {
+        if (!cancelled) setLiveScLoading(false);
+      }
+    }, delay);
+
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [pickerSource, searchQuery, scSearchNonce]);
+
   useEffect(() => {
     try {
       localStorage.setItem('karaoke_box_launcher_apps_v1', JSON.stringify(pinnedAppIds));
@@ -540,6 +722,11 @@ export function TVPreviewStage({
   };
 
   const handleSmartClear = () => {
+    if (pickerSource === 'SOUNDCLOUD' || pickerSource === 'EFFECTS') {
+      onChangeSearchQuery('');
+      searchInputRef.current?.focus();
+      return;
+    }
     const trimmed = searchQuery.trim();
     const norm = trimmed.toLowerCase();
     if (norm && norm !== 'karaoke') {
@@ -698,9 +885,12 @@ export function TVPreviewStage({
     }
     if (elapsed >= currentSong.durationSec) {
       setElapsed(0);
+      if (inAppSettings.scoringEnabled) {
+        setScorePopup(82 + Math.floor(Math.random() * 19));
+      }
       onNextSong();
     }
-  }, [elapsed, screenMode, isPlaying, currentSong, onNextSong]);
+  }, [elapsed, screenMode, isPlaying, currentSong, onNextSong, inAppSettings.scoringEnabled]);
 
   const handleSeek = (nextSec: number) => {
     const safeSec = Math.max(0, Math.min(currentSong?.durationSec ?? 240, nextSec));
@@ -722,9 +912,13 @@ export function TVPreviewStage({
       searchSongsSmart(
         songs,
         searchQuery,
-        pickerSource && pickerSource !== 'EFFECTS' ? pickerSource : 'ALL'
+        inAppSettings.combinedSearch
+          ? 'ALL'
+          : pickerSource && pickerSource !== 'EFFECTS'
+          ? pickerSource
+          : 'ALL'
       ),
-    [songs, searchQuery, pickerSource]
+    [songs, searchQuery, pickerSource, inAppSettings.combinedSearch]
   );
 
   const visibleEffects = useMemo(
@@ -1109,12 +1303,23 @@ export function TVPreviewStage({
                             return;
                           }
                           setYtSearchNonce((n) => n + 1);
+                        } else if (e.key === 'Enter' && pickerSource === 'SOUNDCLOUD') {
+                          e.preventDefault();
+                          if (isSoundCloudUrl(searchQuery)) {
+                            handleSubmitSoundCloudLink('play', searchQuery);
+                            return;
+                          }
+                          setScSearchNonce((n) => n + 1);
                         }
                       }}
                       placeholder={
-                        pickerSource === 'YOUTUBE'
+                        pickerSource === 'EFFECTS'
+                          ? 'Tìm kiếm hiệu ứng...'
+                          : pickerSource === 'SOUNDCLOUD'
+                          ? 'Tìm bài hát, ca sĩ hoặc dán link SoundCloud...'
+                          : pickerSource === 'YOUTUBE'
                           ? 'Tìm YouTube hoặc dán link SoundCloud...'
-                          : 'Nhập tên bài hát, ca sĩ hoặc album...'
+                          : t.searchPlaceholder
                       }
                       aria-label="Tìm bài hát trong ứng dụng"
                       className="w-full rounded-lg bg-black/70 py-1.5 pl-9 pr-8 text-xs text-white placeholder:text-slate-400 ring-1 ring-white/20 focus:outline-none"
@@ -1127,7 +1332,11 @@ export function TVPreviewStage({
                     <button
                       type="button"
                       onClick={handleSmartClear}
-                      title="Bấm 1 lần: giữ KARAOKE · Bấm 2 lần: xóa hết · Bấm 3 lần: trả về KARAOKE"
+                      title={
+                        pickerSource === 'SOUNDCLOUD' || pickerSource === 'EFFECTS'
+                          ? 'Xóa từ khóa tìm kiếm'
+                          : 'Bấm 1 lần: giữ KARAOKE · Bấm 2 lần: xóa hết · Bấm 3 lần: trả về KARAOKE'
+                      }
                       aria-label="Xóa hoặc khôi phục từ khóa tìm kiếm"
                       className="absolute right-2 rounded p-0.5 text-slate-300 hover:bg-white/15 hover:text-white transition"
                     >
@@ -1141,7 +1350,7 @@ export function TVPreviewStage({
                     className="inline-flex items-center gap-1.5 rounded-lg bg-black/60 px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-white/15 backdrop-blur-sm hover:bg-black/75 hover:text-white transition whitespace-nowrap shrink-0"
                   >
                     <Settings size={14} />
-                    <span>Cài đặt</span>
+                    <span>{t.settingsBtn}</span>
                   </button>
                 </div>
 
@@ -1149,114 +1358,12 @@ export function TVPreviewStage({
                 <div className="relative flex flex-1 min-h-0 flex-col rounded-xl bg-black/55 p-2.5 sm:p-3 ring-1 ring-white/10 backdrop-blur-sm overflow-hidden">
                   {pickerSource === 'EFFECTS' ? (
                     <div className="flex flex-1 min-h-0 flex-col gap-2">
-                      {/* Compact opacity bar + Add custom effect button */}
-                      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-2 shrink-0">
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <span className="text-[10px] font-medium text-slate-300 whitespace-nowrap shrink-0">
-                            Độ mờ
+                      {/* Countdown only — opacity slider and '+ Thêm video' moved to Kho Video -> Thêm kỹ xảo */}
+                      {isEffectActive && effectSecondsLeft !== null && (
+                        <div className="flex items-center justify-end border-b border-white/10 pb-1.5 shrink-0">
+                          <span className="rounded bg-purple-500/20 px-2 py-0.5 font-mono text-[10px] tabular-nums text-purple-200 ring-1 ring-purple-400/30 whitespace-nowrap">
+                            Tự tắt {effectSecondsLeft}s
                           </span>
-                          <input
-                            type="range"
-                            min={15}
-                            max={100}
-                            step={5}
-                            value={effectOpacity}
-                            onChange={(e) => onChangeEffectOpacity?.(Number(e.target.value))}
-                            aria-label="Độ mờ hiệu ứng nền"
-                            className="h-1.5 w-24 sm:w-32 cursor-pointer"
-                            style={{ accentColor: '#A855F7' }}
-                          />
-                          <span className="font-mono text-[10px] tabular-nums text-slate-200 w-8 shrink-0">
-                            {effectOpacity}%
-                          </span>
-                          {isEffectActive && effectSecondsLeft !== null && (
-                            <span className="rounded bg-purple-500/20 px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-purple-200 ring-1 ring-purple-400/30 whitespace-nowrap shrink-0">
-                              Tự tắt {effectSecondsLeft}s
-                            </span>
-                          )}
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => setShowAddEffectForm((prev) => !prev)}
-                          className="inline-flex items-center gap-1 rounded-md bg-white/10 px-2 py-1 text-[10px] font-semibold text-white hover:bg-white/15 transition whitespace-nowrap shrink-0"
-                        >
-                          <Plus size={12} />
-                          <span>Thêm video</span>
-                        </button>
-                      </div>
-
-                      {/* Inline add custom short transparent video / GIF */}
-                      {showAddEffectForm && (
-                        <div className="flex flex-col gap-2 rounded-lg bg-[#0B0D10]/90 p-2.5 ring-1 ring-white/15 shrink-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <input
-                              type="text"
-                              value={newEffectName}
-                              onChange={(e) => setNewEffectName(e.target.value)}
-                              placeholder="Tên hiệu ứng (vd: Bướm bay)"
-                              className="min-w-[120px] flex-1 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white placeholder:text-slate-500 ring-1 ring-white/15 focus:outline-none"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => effectFileInputRef.current?.click()}
-                              className="inline-flex items-center gap-1 rounded-md bg-purple-500/20 px-2.5 py-1 text-[10px] font-semibold text-purple-200 ring-1 ring-purple-400/35 hover:bg-purple-500/30 whitespace-nowrap shrink-0"
-                            >
-                              <Upload size={11} />
-                              <span>Chọn file (.webm / .mp4 / .gif)</span>
-                            </button>
-                            <input
-                              ref={effectFileInputRef}
-                              type="file"
-                              accept="video/webm,video/mp4,image/gif,image/webp,image/png"
-                              className="hidden"
-                              onChange={(e) => {
-                                handleUploadEffectFile(e.target.files?.[0]);
-                                e.target.value = '';
-                              }}
-                            />
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <input
-                              type="url"
-                              value={newEffectUrl}
-                              onChange={(e) => setNewEffectUrl(e.target.value)}
-                              placeholder="Hoặc dán link trực tiếp (.webm / .mp4 / .gif)..."
-                              className="min-w-[160px] flex-1 rounded-md bg-black/60 px-2 py-1 text-[11px] text-white placeholder:text-slate-500 ring-1 ring-white/15 focus:outline-none"
-                            />
-                            <select
-                              value={newEffectKind}
-                              onChange={(e) => setNewEffectKind(e.target.value as 'video' | 'image')}
-                              aria-label="Loại hiệu ứng"
-                              className="rounded-md bg-black/60 px-2 py-1 text-[10px] text-slate-200 ring-1 ring-white/15 focus:outline-none"
-                            >
-                              <option value="video">Video ngắn</option>
-                              <option value="image">Ảnh động GIF</option>
-                            </select>
-                            <select
-                              value={newEffectBlend}
-                              onChange={(e) => setNewEffectBlend(e.target.value as EffectBlendMode)}
-                              aria-label="Chế độ hòa trộn"
-                              className="rounded-md bg-black/60 px-2 py-1 text-[10px] text-slate-200 ring-1 ring-white/15 focus:outline-none"
-                            >
-                              <option value="screen">Tách nền đen (Screen)</option>
-                              <option value="normal">Trong suốt sẵn (Alpha)</option>
-                            </select>
-                            <button
-                              type="button"
-                              onClick={handleSaveEffectUrl}
-                              disabled={!newEffectUrl.trim()}
-                              className="rounded-md bg-purple-600 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-purple-500 disabled:opacity-40 whitespace-nowrap shrink-0"
-                            >
-                              Lưu
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setShowAddEffectForm(false)}
-                              className="rounded-md px-2 py-1 text-[10px] text-slate-400 hover:bg-white/10 hover:text-white whitespace-nowrap shrink-0"
-                            >
-                              Hủy
-                            </button>
-                          </div>
                         </div>
                       )}
 
@@ -1328,6 +1435,19 @@ export function TVPreviewStage({
                     </div>
                   ) : (
                     <div className="flex flex-1 min-h-0 flex-col gap-2">
+                      {pickerSource === 'SOUNDCLOUD' &&
+                        (liveScLoading || liveScError) && (
+                          <div className="flex items-center justify-between gap-2 px-1 text-[10px] shrink-0">
+                            {liveScLoading ? (
+                              <span className="inline-flex items-center gap-1.5 text-slate-300">
+                                <Loader2 size={11} className="animate-spin text-orange-400" />
+                                <span>Đang cập nhật nguồn nhạc từ SoundCloud...</span>
+                              </span>
+                            ) : (
+                              <span className="text-amber-300/90 truncate">{liveScError}</span>
+                            )}
+                          </div>
+                        )}
                       {pickerSource === 'YOUTUBE' &&
                         (liveYtLoading || liveYtError || liveYtFilteredCount > 0) && (
                           <div className="flex items-center justify-between gap-2 px-1 text-[10px] shrink-0">
@@ -1347,23 +1467,29 @@ export function TVPreviewStage({
                         )}
                       <div className="flex-1 overflow-y-auto pr-1">
                       {(() => {
+                        const scActiveList =
+                          liveScResults.length > 0 ? liveScResults : displayedSongs;
                         const activeList =
                           pickerSource === 'YOUTUBE' && liveYtResults.length > 0
                             ? liveYtResults
+                            : pickerSource === 'SOUNDCLOUD'
+                            ? scActiveList
                             : displayedSongs;
                         if (activeList.length === 0) {
                           return (
                             <div className="flex h-full flex-col items-center justify-center gap-1 text-center text-xs text-slate-400">
                               <span>
-                                {pickerSource === 'SOUNDCLOUD'
-                                  ? 'Chưa có bài nhạc SoundCloud nào.'
+                                {pickerSource === 'SOUNDCLOUD' && liveScLoading
+                                  ? 'Đang tải nguồn nhạc từ SoundCloud...'
+                                  : pickerSource === 'SOUNDCLOUD'
+                                  ? 'Chưa có bài nhạc SoundCloud phù hợp.'
                                   : pickerSource === 'YOUTUBE' && liveYtLoading
                                   ? 'Đang tải kết quả từ YouTube...'
                                   : 'Không tìm thấy bài hát khớp với từ khóa.'}
                               </span>
                               <span className="text-[10px] text-slate-500">
                                 {pickerSource === 'SOUNDCLOUD'
-                                  ? 'Thêm link bài hát SoundCloud trong mục Kho video.'
+                                  ? 'Nhập tên bài hát, ca sĩ hoặc dán link SoundCloud trực tiếp phía trên.'
                                   : pickerSource === 'YOUTUBE'
                                   ? 'Gõ tên bài hát hoặc ca sĩ vào ô tìm kiếm phía trên để tìm trực tiếp trên YouTube.'
                                   : 'Bấm X lần 2 trên ô tìm kiếm để tìm cả nhạc ca sĩ / album.'}
@@ -1373,17 +1499,19 @@ export function TVPreviewStage({
                         }
                         return null;
                       })()}
-                      {pickerSource !== 'YOUTUBE' && displayedSongs.length === 0 ? null : pickerSource === 'SOUNDCLOUD' ? (
+                      {pickerSource === 'SOUNDCLOUD' ? (
                         <div className="divide-y divide-white/8 pb-1">
-                          {displayedSongs.map((song) => {
+                          {(liveScResults.length > 0 ? liveScResults : displayedSongs).map((song) => {
                             const isQueued = queueIdSet.has(song.id);
                             const isCurrent = currentSong?.id === song.id;
                             return (
                               <button
                                 key={song.id}
                                 type="button"
-                                onClick={() => onAddToQueue(song)}
-                                title="Chạm để thêm vào bài phát tiếp theo"
+                                onClick={() =>
+                                  !currentSong ? onPlaySong(song) : onAddToQueue(song)
+                                }
+                                title="Chạm để phát ngay (nếu trống) hoặc thêm vào chờ phát"
                                 style={
                                   isCurrent
                                     ? { backgroundColor: `${settings.accentColor}1A` }
@@ -1417,7 +1545,7 @@ export function TVPreviewStage({
                             );
                           })}
                         </div>
-                      ) : (
+                      ) : pickerSource !== 'YOUTUBE' && displayedSongs.length === 0 ? null : (
                         <div className={`grid grid-cols-2 ${compact ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-2 pb-1`}>
                           {(pickerSource === 'YOUTUBE' && liveYtResults.length > 0
                             ? liveYtResults
@@ -1432,7 +1560,9 @@ export function TVPreviewStage({
                               accentColor={settings.accentColor}
                               isQueued={queueIdSet.has(song.id)}
                               isCurrent={currentSong?.id === song.id}
-                              onAddToQueue={onAddToQueue}
+                              onAddToQueue={(s) =>
+                                !currentSong ? onPlaySong(s) : onAddToQueue(s)
+                              }
                               onPlayNow={onPlaySong}
                             />
                           ))}
@@ -1443,87 +1573,145 @@ export function TVPreviewStage({
                   )}
                 </div>
 
-                {/* TIER 3: Bottom row 4 clean buttons (no subtitle, no count): KARAOKE, YOUTUBE, SOUNDCLOUD, HIỆU ỨNG */}
-                <div className="grid grid-cols-4 gap-1.5 sm:gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPickerSource((prev) => (prev === 'SERVER' ? null : 'SERVER'));
-                    }}
-                    style={
-                      pickerSource === 'SERVER'
-                        ? {
-                            boxShadow: `0 0 0 2px ${settings.accentColor}`,
-                            backgroundColor: '#2B2014',
+                {/* TIER 3: Dynamic source buttons controlled by Settings -> visibleTabs (+ single optional HDD folder) */}
+                <div className="flex items-center gap-1.5 sm:gap-2">
+                  {inAppSettings.visibleTabs.karaoke && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSource((prev) => {
+                          const next = prev === 'SERVER' ? null : 'SERVER';
+                          if (next === 'SERVER' && !searchQuery.trim()) {
+                            onChangeSearchQuery('KARAOKE ');
                           }
-                        : { backgroundColor: '#1E1A16' }
-                    }
-                    className="flex items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
-                  >
-                    <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
-                      KARAOKE
-                    </span>
-                  </button>
+                          return next;
+                        });
+                      }}
+                      style={
+                        pickerSource === 'SERVER'
+                          ? {
+                              boxShadow: `0 0 0 2px ${settings.accentColor}`,
+                              backgroundColor: '#2B2014',
+                            }
+                          : { backgroundColor: '#1E1A16' }
+                      }
+                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
+                    >
+                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
+                        {t.tabKaraokeLabel}
+                      </span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPickerSource((prev) => (prev === 'YOUTUBE' ? null : 'YOUTUBE'));
-                    }}
-                    style={
-                      pickerSource === 'YOUTUBE'
-                        ? {
-                            boxShadow: '0 0 0 2px #EF4444',
-                            backgroundColor: '#2E1618',
+                  {inAppSettings.visibleTabs.youtube && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSource((prev) => {
+                          const next = prev === 'YOUTUBE' ? null : 'YOUTUBE';
+                          if (next === 'YOUTUBE' && !searchQuery.trim()) {
+                            onChangeSearchQuery('KARAOKE ');
                           }
-                        : { backgroundColor: '#241416' }
-                    }
-                    className="flex items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
-                  >
-                    <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
-                      YOUTUBE
-                    </span>
-                  </button>
+                          return next;
+                        });
+                      }}
+                      style={
+                        pickerSource === 'YOUTUBE'
+                          ? {
+                              boxShadow: '0 0 0 2px #EF4444',
+                              backgroundColor: '#2E1618',
+                            }
+                          : { backgroundColor: '#241416' }
+                      }
+                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
+                    >
+                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
+                        {t.tabYoutubeLabel}
+                      </span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPickerSource((prev) => (prev === 'SOUNDCLOUD' ? null : 'SOUNDCLOUD'));
-                    }}
-                    style={
-                      pickerSource === 'SOUNDCLOUD'
-                        ? {
-                            boxShadow: '0 0 0 2px #F97316',
-                            backgroundColor: '#2D1A10',
+                  {inAppSettings.visibleTabs.soundcloud && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSource((prev) => {
+                          const next = prev === 'SOUNDCLOUD' ? null : 'SOUNDCLOUD';
+                          if (next === 'SOUNDCLOUD') {
+                            const stripped = searchQuery
+                              .replace(/\bkaraoke\b/gi, '')
+                              .replace(/\s+/g, ' ')
+                              .trimStart();
+                            if (stripped !== searchQuery) {
+                              onChangeSearchQuery(stripped);
+                            }
+                            setScSearchNonce((n) => n + 1);
                           }
-                        : { backgroundColor: '#231710' }
-                    }
-                    className="flex items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
-                  >
-                    <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
-                      SOUNDCLOUD
-                    </span>
-                  </button>
+                          return next;
+                        });
+                      }}
+                      style={
+                        pickerSource === 'SOUNDCLOUD'
+                          ? {
+                              boxShadow: '0 0 0 2px #F97316',
+                              backgroundColor: '#2D1A10',
+                            }
+                          : { backgroundColor: '#231710' }
+                      }
+                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
+                    >
+                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
+                        {t.tabSoundcloudLabel}
+                      </span>
+                    </button>
+                  )}
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setPickerSource((prev) => (prev === 'EFFECTS' ? null : 'EFFECTS'));
-                    }}
-                    style={
-                      pickerSource === 'EFFECTS'
-                        ? {
-                            boxShadow: '0 0 0 2px #A855F7',
-                            backgroundColor: '#241633',
+                  {inAppSettings.visibleTabs.effects && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPickerSource((prev) => {
+                          const next = prev === 'EFFECTS' ? null : 'EFFECTS';
+                          if (next === 'EFFECTS') {
+                            const stripped = searchQuery
+                              .replace(/\bkaraoke\b/gi, '')
+                              .replace(/\s+/g, ' ')
+                              .trimStart();
+                            if (stripped !== searchQuery) {
+                              onChangeSearchQuery(stripped);
+                            }
                           }
-                        : { backgroundColor: '#1B1424' }
-                    }
-                    className="flex items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
-                  >
-                    <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
-                      HIỆU ỨNG
-                    </span>
-                  </button>
+                          return next;
+                        });
+                      }}
+                      style={
+                        pickerSource === 'EFFECTS'
+                          ? {
+                              boxShadow: '0 0 0 2px #A855F7',
+                              backgroundColor: '#241633',
+                            }
+                          : { backgroundColor: '#1B1424' }
+                      }
+                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
+                    >
+                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
+                        {t.tabEffectsLabel}
+                      </span>
+                    </button>
+                  )}
+
+                  {inAppSettings.customHddFolderName.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => setPickerSource('SERVER')}
+                      style={{ backgroundColor: '#162421' }}
+                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-emerald-400/25 hover:brightness-110 transition focus:outline-none min-w-0"
+                    >
+                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-emerald-200">
+                        {inAppSettings.customHddFolderName.trim().toUpperCase()}
+                      </span>
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -1533,7 +1721,13 @@ export function TVPreviewStage({
                   {/* 16:9 Live TV Viewport (plays live YouTube / Server video / animated karaoke stage just like on TV; tap to expand full 16:9) */}
                   <div className="group relative aspect-video shrink-0 overflow-hidden rounded-lg bg-[#07080B] ring-1 ring-white/10">
                     {!currentSong ? (
-                      previewDemoMedia?.mediaUrl ? (
+                      videoPosterUrl ? (
+                        <img
+                          src={videoPosterUrl}
+                          alt="Ảnh chờ tải video"
+                          className="h-full w-full bg-[#090C11] object-cover pointer-events-none"
+                        />
+                      ) : previewDemoMedia?.mediaUrl ? (
                         previewDemoMedia.kind === 'image' ? (
                           <img
                             key={`demo-mini-img-${previewDemoMedia.mediaUrl}`}
@@ -1553,7 +1747,7 @@ export function TVPreviewStage({
                           />
                         )
                       ) : (
-                        <div className="h-full w-full bg-black" />
+                        <div className="h-full w-full bg-[#090C11]" />
                       )
                     ) : currentSong.sourceType === 'YOUTUBE' ? (() => {
                       const useExo =
@@ -1613,7 +1807,9 @@ export function TVPreviewStage({
                             className="relative h-full w-full pointer-events-none"
                             src={`https://www.youtube-nocookie.com/embed/${
                               currentSong.youtubeId || 'Zzn9-ATB9aU'
-                            }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
+                            }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1&vq=${
+                              inAppSettings.youtubeQuality === '720p' ? 'hd720' : 'hd1080'
+                            }${youtubeOriginParam}`}
                             title={currentSong.title}
                             allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                           />
@@ -1683,7 +1879,13 @@ export function TVPreviewStage({
                               );
                             } else {
                               setVideoError(
-                                'Không phát được video (sai đường dẫn, bị chặn hoặc định dạng codec không hỗ trợ).'
+                                'Không phát được video (bị chặn bản quyền, sai đường dẫn hoặc định dạng codec không hỗ trợ).'
+                              );
+                            }
+                            if (queueLenRef.current > 0) {
+                              triggerAutoSkipCopyright(
+                                currentSong.id,
+                                'Video bị lỗi hoặc chặn phát.'
                               );
                             }
                           }}
@@ -1842,38 +2044,38 @@ export function TVPreviewStage({
                     </span>
                   </div>
 
-                  {/* EXACT 6 CONTROL BUTTONS LEFT TO RIGHT:
+                  {/* EXACT 6 CONTROL BUTTONS LEFT TO RIGHT (icon only):
                       1. Phát/Dừng (1 button) | 2. Qua bài | 3. Phát lại | 4. Lời (Track 1/2) | 5. Giảm | 6. Tăng */}
                   <div className="grid grid-cols-6 gap-1.5 shrink-0">
                     <button
                       type="button"
                       onClick={onTogglePlay}
                       style={{ backgroundColor: settings.accentColor }}
-                      title="1. Phát / Dừng"
-                      className="flex flex-col items-center justify-center gap-0.5 rounded-lg py-2 px-1 text-[10px] font-semibold text-white hover:opacity-95 active:scale-95 transition whitespace-nowrap"
+                      title={isPlaying ? 'Dừng' : 'Phát'}
+                      aria-label={isPlaying ? 'Dừng' : 'Phát'}
+                      className="flex items-center justify-center rounded-lg py-2.5 px-1 text-white hover:opacity-95 active:scale-95 transition"
                     >
-                      {isPlaying ? <Pause size={14} /> : <Play size={14} />}
-                      <span>{isPlaying ? 'Dừng' : 'Phát'}</span>
+                      {isPlaying ? <Pause size={18} /> : <Play size={18} />}
                     </button>
 
                     <button
                       type="button"
                       onClick={onNextSong}
-                      title="2. Qua bài"
-                      className="flex flex-col items-center justify-center gap-0.5 rounded-lg bg-[#0B0D10]/90 py-2 px-1 text-[10px] text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white active:scale-95 transition whitespace-nowrap"
+                      title="Qua bài"
+                      aria-label="Qua bài"
+                      className="flex items-center justify-center rounded-lg bg-[#0B0D10]/90 py-2.5 px-1 text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white active:scale-95 transition"
                     >
-                      <SkipForward size={14} />
-                      <span>Qua bài</span>
+                      <SkipForward size={18} />
                     </button>
 
                     <button
                       type="button"
                       onClick={onReplay}
-                      title="3. Phát lại từ đầu"
-                      className="flex flex-col items-center justify-center gap-0.5 rounded-lg bg-[#0B0D10]/90 py-2 px-1 text-[10px] text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white active:scale-95 transition whitespace-nowrap"
+                      title="Phát lại từ đầu"
+                      aria-label="Phát lại từ đầu"
+                      className="flex items-center justify-center rounded-lg bg-[#0B0D10]/90 py-2.5 px-1 text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white active:scale-95 transition"
                     >
-                      <RotateCcw size={14} />
-                      <span>Phát lại</span>
+                      <RotateCcw size={18} />
                     </button>
 
                     <button
@@ -1882,47 +2084,43 @@ export function TVPreviewStage({
                       disabled={currentSong?.sourceType !== 'SERVER'}
                       title={
                         currentSong?.sourceType === 'SERVER'
-                          ? '4. Chuyển Track 1 (Beat) / Track 2 (Có lời)'
+                          ? vocalOn
+                            ? 'Lời T2 (Chuyển Beat T1)'
+                            : 'Beat T1 (Chuyển Lời T2)'
                           : 'Chỉ dùng khi phát bài trong mục KARAOKE (Server)'
                       }
-                      className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-2 px-1 text-[10px] ring-1 ring-white/10 active:scale-95 transition whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed ${
+                      aria-label="Chuyển Track lời / beat"
+                      className={`flex items-center justify-center rounded-lg py-2.5 px-1 ring-1 ring-white/10 active:scale-95 transition disabled:opacity-40 disabled:cursor-not-allowed ${
                         currentSong?.sourceType === 'SERVER' && vocalOn
-                          ? 'bg-white/15 text-white font-semibold'
+                          ? 'bg-white/15 text-white'
                           : 'bg-[#0B0D10]/90 text-slate-200 hover:bg-white/10 hover:text-white'
                       }`}
                     >
                       {vocalOn && currentSong?.sourceType === 'SERVER' ? (
-                        <Mic size={14} />
+                        <Mic size={18} />
                       ) : (
-                        <MicOff size={14} />
+                        <MicOff size={18} />
                       )}
-                      <span>
-                        {currentSong?.sourceType === 'SERVER'
-                          ? vocalOn
-                            ? 'Lời T2'
-                            : 'Beat T1'
-                          : 'Lời'}
-                      </span>
                     </button>
 
                     <button
                       type="button"
                       onClick={handleVolumeDownWithOsd}
-                      title="5. Giảm âm lượng"
-                      className="flex flex-col items-center justify-center gap-0.5 rounded-lg bg-[#0B0D10]/90 py-2 px-1 text-[10px] text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white active:scale-95 transition whitespace-nowrap"
+                      title="Giảm âm lượng"
+                      aria-label="Giảm âm lượng"
+                      className="flex items-center justify-center rounded-lg bg-[#0B0D10]/90 py-2.5 px-1 text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white active:scale-95 transition"
                     >
-                      <Volume1 size={14} />
-                      <span>Giảm</span>
+                      <Volume1 size={18} />
                     </button>
 
                     <button
                       type="button"
                       onClick={handleVolumeUpWithOsd}
-                      title="6. Tăng âm lượng"
-                      className="flex flex-col items-center justify-center gap-0.5 rounded-lg bg-[#0B0D10]/90 py-2 px-1 text-[10px] text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white active:scale-95 transition whitespace-nowrap"
+                      title="Tăng âm lượng"
+                      aria-label="Tăng âm lượng"
+                      className="flex items-center justify-center rounded-lg bg-[#0B0D10]/90 py-2.5 px-1 text-slate-200 ring-1 ring-white/10 hover:bg-white/10 hover:text-white active:scale-95 transition"
                     >
-                      <Volume2 size={14} />
-                      <span>Tăng</span>
+                      <Volume2 size={18} />
                     </button>
                   </div>
 
@@ -1930,7 +2128,7 @@ export function TVPreviewStage({
                   <div className="flex flex-1 min-h-0 flex-col rounded-lg bg-[#0B0D10]/85 p-2.5 ring-1 ring-white/10 overflow-hidden">
                     <div className="mb-1 flex items-center border-b border-white/10 pb-1 text-[11px]">
                       <span className="font-display font-semibold text-white truncate">
-                        Bài phát tiếp theo ({queue.length})
+                        {t.nextUpTitle} ({queue.length})
                       </span>
                     </div>
 
@@ -1967,14 +2165,14 @@ export function TVPreviewStage({
                             </button>
 
                             <div className="flex items-center gap-1 shrink-0">
-                              {idx > 0 && (
+                              {idx > 0 && !inAppSettings.disallowPrioritize && (
                                 <button
                                   type="button"
                                   onClick={() => onPrioritizeQueue(song.id)}
                                   title="Ưu tiên lên đầu"
                                   className="rounded-md bg-white/8 px-2 py-1 text-[10px] font-medium text-slate-200 ring-1 ring-white/10 hover:bg-white/15 hover:text-white transition whitespace-nowrap"
                                 >
-                                  Ưu tiên
+                                  {t.prioritizeBtn}
                                 </button>
                               )}
                               <button
@@ -1983,7 +2181,7 @@ export function TVPreviewStage({
                                 title="Xóa khỏi danh sách phát tiếp theo"
                                 className="rounded-md bg-rose-500/12 px-2 py-1 text-[10px] font-medium text-rose-300 ring-1 ring-rose-500/25 hover:bg-rose-500/25 hover:text-rose-200 transition whitespace-nowrap"
                               >
-                                Xóa
+                                {t.removeBtn}
                               </button>
                             </div>
                           </div>
@@ -1994,12 +2192,48 @@ export function TVPreviewStage({
                 </div>
               )}
 
+              {/* Greeting marquee renders exclusively on the TV Out HDMI screen */}
+
+              {copyrightSkipNotice && (
+                <div className="pointer-events-none absolute inset-x-0 top-1/2 z-40 flex -translate-y-1/2 justify-center px-6">
+                  <div className="rounded-xl bg-black/90 px-5 py-3 text-center text-xs sm:text-sm font-semibold text-amber-300 ring-1 ring-amber-400/50 shadow-2xl">
+                    {copyrightSkipNotice}
+                  </div>
+                </div>
+              )}
+
+              {scorePopup !== null && <ScoreStageOverlay score={scorePopup} />}
+
+              {/* QR code is rendered exclusively at the top-left of the TV Out HDMI screen */}
+
+              {standbyActive && (
+                <div
+                  onClick={() => setStandbyActive(false)}
+                  className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-black text-center cursor-pointer"
+                >
+                  <div className="text-lg font-bold text-slate-300">
+                    Chế độ chờ Standby
+                  </div>
+                  <div className="mt-1 text-xs text-slate-500">
+                    Chạm vào màn hình để bật lại ứng dụng
+                  </div>
+                </div>
+              )}
+
               {showInAppSettings && (
                 <InAppSettingsOverlay
                   value={inAppSettings}
                   accentColor={settings.accentColor}
                   onChange={setInAppSettings}
-                  onClose={() => setShowInAppSettings(false)}
+                  onClose={() => {
+                    setShowInAppSettings(false);
+                    window.dispatchEvent(new CustomEvent('kbox-greeting-trigger'));
+                  }}
+                  onExitToLauncher={() => onChangeScreenMode('boot')}
+                  onStandby={() => {
+                    setShowInAppSettings(false);
+                    setStandbyActive(true);
+                  }}
                 />
               )}
             </div>

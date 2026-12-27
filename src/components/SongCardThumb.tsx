@@ -36,7 +36,9 @@ function resolveSongThumbUrls(
     WALLPAPER_PRESETS[0].url;
 
   const thumbUrl =
-    song.sourceType === 'YOUTUBE' && song.youtubeId.trim()
+    song.thumbnailUrl?.trim()
+      ? song.thumbnailUrl.trim()
+      : song.sourceType === 'YOUTUBE' && song.youtubeId.trim()
       ? `https://i.ytimg.com/vi/${song.youtubeId.trim()}/hqdefault.jpg`
       : fallbackImg;
 

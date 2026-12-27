@@ -43,6 +43,45 @@
   background: rgba(148, 163, 184, 0.38);
 }
 
+@keyframes kbox-marquee-rtl {
+  0% {
+    transform: translateX(100%);
+  }
+  100% {
+    transform: translateX(-100%);
+  }
+}
+
+.animate-kbox-marquee {
+  animation: kbox-marquee-rtl 30s linear 1 forwards;
+}
+
+@keyframes kbox-score-ticker {
+  0% {
+    transform: translateX(0%);
+  }
+  100% {
+    transform: translateX(-50%);
+  }
+}
+
+@keyframes kbox-score-ticker-rev {
+  0% {
+    transform: translateX(-50%);
+  }
+  100% {
+    transform: translateX(0%);
+  }
+}
+
+.animate-kbox-score-ticker {
+  animation: kbox-score-ticker 9s linear infinite;
+}
+
+.animate-kbox-score-ticker-rev {
+  animation: kbox-score-ticker-rev 10s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

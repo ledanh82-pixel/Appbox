@@ -212,6 +212,146 @@ class StreamResolverClient(
         }
     }
 
+    private var cachedScClientId: String? = null
+    private var cachedScClientIdExpiresAt: Long = 0L
+
+    suspend fun searchSoundCloud(query: String): List<KaraokeSong> = withContext(Dispatchers.IO) {
+        val cleaned = query.replace(Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s+"), " ")
+            .trim()
+        val safeQuery = cleaned.ifBlank { "nhac viet lofi remix" }
+        val encoded = URLEncoder.encode(safeQuery, "UTF-8")
+
+        if (baseUrl.startsWith("http")) {
+            val fromProxy = searchSoundCloudViaProxy(encoded)
+            if (fromProxy.isNotEmpty()) {
+                return@withContext fromProxy
+            }
+        }
+
+        searchSoundCloudDirect(encoded)
+    }
+
+    private fun searchSoundCloudViaProxy(encodedQuery: String): List<KaraokeSong> {
+        val request = Request.Builder()
+            .url("$baseUrl/api/soundcloud/search?q=$encodedQuery")
+            .get()
+            .build()
+        return runCatching {
+            proxyClient.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) return emptyList()
+                val body = res.body?.string() ?: return emptyList()
+                val arr = JSONObject(body).optJSONArray("results") ?: return emptyList()
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val url = obj.optString("permalinkUrl").trim()
+                        val title = obj.optString("title").trim()
+                        if (!url.startsWith("https://soundcloud.com/") || title.isBlank()) continue
+                        add(
+                            KaraokeSong(
+                                id = obj.optString("id", "sc-live-$i"),
+                                title = title,
+                                artist = obj.optString("artist", "SoundCloud").ifBlank { "SoundCloud" },
+                                sourceType = SourceType.SOUNDCLOUD,
+                                mediaUrl = url,
+                                durationSec = obj.optInt("durationSec", 240),
+                                thumbnailUrl = obj.optString("artworkUrl", "")
+                            )
+                        )
+                    }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun getSoundCloudClientId(forceRefresh: Boolean = false): String? {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh && !cachedScClientId.isNullOrBlank() && cachedScClientIdExpiresAt > now) {
+            return cachedScClientId
+        }
+        return runCatching {
+            val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+            val pageReq = Request.Builder()
+                .url("https://soundcloud.com/search/sounds?q=viet+nam")
+                .header("User-Agent", ua)
+                .get()
+                .build()
+            val html = directClient.newCall(pageReq).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                res.body?.string()
+            } ?: return@runCatching null
+            val bundleRegex = Regex("""https://a-v2\.sndcdn\.com/assets/[a-zA-Z0-9-]+\.js""")
+            val clientRegex = Regex("client_id:\"([a-zA-Z0-9]{20,40})\"")
+            val bundles = bundleRegex.findAll(html).map { it.value }.distinct().toList().reversed().take(6)
+            for (bundleUrl in bundles) {
+                val jsReq = Request.Builder().url(bundleUrl).header("User-Agent", ua).get().build()
+                val jsText = directClient.newCall(jsReq).execute().use { r ->
+                    if (!r.isSuccessful) null else r.body?.string()
+                } ?: continue
+                val found = clientRegex.find(jsText)?.groupValues?.getOrNull(1)
+                if (!found.isNullOrBlank()) {
+                    cachedScClientId = found
+                    cachedScClientIdExpiresAt = now + 6L * 60L * 60L * 1000L
+                    return@runCatching found
+                }
+            }
+            null
+        }.getOrNull()
+    }
+
+    private fun searchSoundCloudDirect(encodedQuery: String): List<KaraokeSong> {
+        val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        var clientId = getSoundCloudClientId(false) ?: return emptyList()
+        fun execute(cid: String): Pair<Int, String?> {
+            val req = Request.Builder()
+                .url("https://api-v2.soundcloud.com/search/tracks?q=$encodedQuery&client_id=$cid&limit=20&offset=0")
+                .header("User-Agent", ua)
+                .get()
+                .build()
+            return directClient.newCall(req).execute().use { res ->
+                res.code to (if (res.isSuccessful) res.body?.string() else null)
+            }
+        }
+        return runCatching {
+            var (code, body) = execute(clientId)
+            if (code == 401 || code == 403) {
+                clientId = getSoundCloudClientId(true) ?: return emptyList()
+                val retry = execute(clientId)
+                code = retry.first
+                body = retry.second
+            }
+            if (code !in 200..299 || body.isNullOrBlank()) return emptyList()
+            val arr = JSONObject(body).optJSONArray("collection") ?: return emptyList()
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val url = obj.optString("permalink_url").trim()
+                    val title = obj.optString("title").trim()
+                    if (!url.startsWith("https://soundcloud.com/") || title.isBlank()) continue
+                    val user = obj.optJSONObject("user")
+                    val artist = user?.optString("username")?.trim().takeUnless { it.isNullOrEmpty() } ?: "SoundCloud"
+                    val rawArt = obj.optString("artwork_url").takeIf { it.startsWith("http") }
+                        ?: user?.optString("avatar_url")?.takeIf { it.startsWith("http") }
+                        ?: ""
+                    val artworkUrl = rawArt.replace("-large.", "-t500x500.")
+                    val durMs = obj.optLong("duration", 240_000L)
+                    add(
+                        KaraokeSong(
+                            id = "sc-live-${obj.optLong("id", i.toLong())}",
+                            title = title,
+                            artist = artist,
+                            sourceType = SourceType.SOUNDCLOUD,
+                            mediaUrl = url,
+                            durationSec = (durMs / 1000L).toInt().coerceAtLeast(1),
+                            thumbnailUrl = artworkUrl
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
     suspend fun resolveYoutubeStreamUrl(youtubeId: String): String? = withContext(Dispatchers.IO) {
         if (!youtubeIdRegex.matches(youtubeId) || !baseUrl.startsWith("http")) return@withContext null
         val request = Request.Builder()
