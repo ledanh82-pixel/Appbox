@@ -106,6 +106,7 @@ export interface DemoSong {
   mediaUrl: string;
   youtubeId: string;
   youtubeCategory?: YoutubeCategory;
+  fallbackMediaUrl?: string;
   vocalMode: VocalMode;
   durationSec: number;
   updatedAt: string; // YYYY-MM-DD
@@ -161,4 +162,23 @@ export interface TvBannerItem {
   mediaUrl: string;
   isStoredLocal?: boolean;
   addedAt: string;
+}
+
+export type AppKeyboardType = 'android' | 'gboard';
+export type TouchOrientation = 'landscape' | 'portrait';
+export type LinkMode = 'wifi_lan_hotspot' | 'hotspot' | 'network_ip';
+export type WifiHotspotMode = 'auto' | 'always_on' | 'manual';
+
+export interface InAppGeneralSettings {
+  keyboardType: AppKeyboardType;
+  touchOrientation: TouchOrientation;
+  autoStartOnBoot: boolean;
+  bootDelaySec: number; // 0 to 50
+  defaultVolume: number; // 0 to 15
+  maxVolume: number; // 10 to 15
+  roomControlIp: string;
+  requirePasscode: boolean;
+  linkMode: LinkMode;
+  wifiHotspotMode: WifiHotspotMode;
+  wifiPassword: string;
 }

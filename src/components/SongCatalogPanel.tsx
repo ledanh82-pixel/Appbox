@@ -28,6 +28,17 @@ import type {
   YoutubeCategory,
 } from '../types';
 import { TV_BANNER_PREFIX } from '../utils/localMediaStore';
+import {
+  loadOembedCache,
+  type OembedCacheMap,
+  saveOembedCache,
+  YoutubeOembedPanel,
+} from './YoutubeOembedPanel';
+import {
+  loadYoutubePlayerConfig,
+  type YoutubePlayerModeConfig,
+  YoutubePlayerModeCard,
+} from './YoutubePlayerModeCard';
 
 export type CatalogFilter =
   | 'ALL'
@@ -112,8 +123,66 @@ export function SongCatalogPanel({
   const [demoUrlKind, setDemoUrlKind] = useState<'video' | 'image'>('video');
   const [bannerTitleInput, setBannerTitleInput] = useState('');
   const [bannerUrlInput, setBannerUrlInput] = useState('');
+  const [oembedCache, setOembedCache] = useState<OembedCacheMap>(loadOembedCache);
+  const [showBlockedOnly, setShowBlockedOnly] = useState(false);
+  const [checkingSingleId, setCheckingSingleId] = useState<string | null>(null);
+  const [ytPlayerConfig, setYtPlayerConfig] = useState<YoutubePlayerModeConfig>(
+    loadYoutubePlayerConfig
+  );
   const demoFileInputRef = useRef<HTMLInputElement>(null);
   const bannerFileInputRef = useRef<HTMLInputElement>(null);
+
+  const youtubeSongs = useMemo(
+    () => songs.filter((s) => s.sourceType === 'YOUTUBE'),
+    [songs]
+  );
+
+  const handleUpdateOembedCache = (next: OembedCacheMap) => {
+    setOembedCache(next);
+    saveOembedCache(next);
+  };
+
+  const handleClearOembedCache = () => {
+    setOembedCache({});
+    saveOembedCache({});
+    setShowBlockedOnly(false);
+    onNotify('Đã xóa cache oEmbed YouTube.');
+  };
+
+  const handleCheckSingleYoutube = async (youtubeId: string) => {
+    const id = youtubeId.trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;
+    setCheckingSingleId(id);
+    try {
+      const res = await fetch(`/api/youtube/check-embed?ids=${encodeURIComponent(id)}`);
+      if (!res.ok) throw new Error();
+      const data = (await res.json()) as { results?: Record<string, boolean> };
+      const ok = Boolean(data.results?.[id]);
+      const nextCache: OembedCacheMap = {
+        ...oembedCache,
+        [id]: { embeddable: ok, checkedAt: Date.now() },
+      };
+      handleUpdateOembedCache(nextCache);
+      onNotify(
+        ok
+          ? `${id}: Chủ kênh cho phép phát nhúng web.`
+          : `${id}: Video bị chặn nhúng web hoặc không khả dụng.`
+      );
+    } catch {
+      onNotify('Không kiểm tra được oEmbed lúc này.');
+    } finally {
+      setCheckingSingleId(null);
+    }
+  };
+
+  const handleDeleteBlockedSongs = (ids: string[]) => {
+    if (ids.length === 0) return;
+    for (const id of ids) {
+      onDeleteSong(id);
+    }
+    setShowBlockedOnly(false);
+    onNotify(`Đã xóa ${ids.length} bài YouTube bị chặn phát web.`);
+  };
 
   const filteredSongs = useMemo(() => {
     const q = normalizeVietnamese(query);
@@ -123,6 +192,10 @@ export function SongCatalogPanel({
         if (activeFilter === 'YOUTUBE' && s.sourceType !== 'YOUTUBE') return false;
         if (activeFilter === 'SOUNDCLOUD' && s.sourceType !== 'SOUNDCLOUD') return false;
         if (activeFilter === 'LATEST' && s.updatedAt <= lastSyncDate) return false;
+        if (showBlockedOnly) {
+          if (s.sourceType !== 'YOUTUBE') return false;
+          if (oembedCache[s.youtubeId.trim()]?.embeddable !== false) return false;
+        }
         if (!q) return true;
         return (
           normalizeVietnamese(s.title).includes(q) ||
@@ -132,7 +205,7 @@ export function SongCatalogPanel({
         );
       })
       .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  }, [songs, activeFilter, lastSyncDate, query]);
+  }, [songs, activeFilter, lastSyncDate, query, showBlockedOnly, oembedCache]);
 
   const counts = useMemo(
     () => ({
@@ -174,6 +247,10 @@ export function SongCatalogPanel({
         editingSong.sourceType === 'SERVER' || editingSong.sourceType === 'SOUNDCLOUD'
           ? editingSong.mediaUrl.trim()
           : '',
+      fallbackMediaUrl:
+        editingSong.sourceType === 'YOUTUBE'
+          ? (editingSong.fallbackMediaUrl ?? '').trim()
+          : undefined,
     };
     onSaveSong(cleaned);
     setEditingSong(null);
@@ -252,6 +329,34 @@ export function SongCatalogPanel({
           </div>
         )}
       </div>
+
+      {/* Dedicated YouTube Player Mode section (Default YouTube & ExoPlayer fallback) */}
+      {activeFilter === 'YOUTUBE' && (
+        <YoutubePlayerModeCard
+          config={ytPlayerConfig}
+          accentColor={accentColor}
+          onChange={setYtPlayerConfig}
+        />
+      )}
+
+      {/* Expandable YouTube oEmbed API & Cache Panel */}
+      {(activeFilter === 'ALL' || activeFilter === 'YOUTUBE' || activeFilter === 'LATEST') && (
+        <YoutubeOembedPanel
+          youtubeSongs={youtubeSongs}
+          cache={oembedCache}
+          accentColor={accentColor}
+          showBlockedOnly={showBlockedOnly}
+          onToggleBlockedOnly={() => setShowBlockedOnly((v) => !v)}
+          onUpdateCache={handleUpdateOembedCache}
+          onClearCache={handleClearOembedCache}
+          onDeleteBlockedSongs={handleDeleteBlockedSongs}
+          onAddSongFromSearch={(song) => {
+            onSaveSong(song);
+            onNotify(`Đã thêm "${song.title}" vào Kho video.`);
+          }}
+          onNotify={onNotify}
+        />
+      )}
 
       {/* Dedicated DEMO slot: Video or Image played ONLY inside the small preview frame */}
       {activeFilter === 'DEMO' ? (
@@ -593,13 +698,42 @@ export function SongCatalogPanel({
                             ? 'SoundCloud'
                             : 'YouTube'}
                         </span>
-                        {song.sourceType === 'YOUTUBE' && (
-                          <span className="text-[10px] text-slate-400">
-                            {song.youtubeCategory === 'SINGER_MV'
-                              ? 'Nhạc ca sĩ'
-                              : 'Karaoke'}
-                          </span>
-                        )}
+                        {song.sourceType === 'YOUTUBE' && (() => {
+                          const ytId = song.youtubeId.trim();
+                          const status = oembedCache[ytId];
+                          const isChecking = checkingSingleId === ytId;
+                          return (
+                            <div className="flex flex-col gap-0.5">
+                              <span className="text-[10px] text-slate-400">
+                                {song.youtubeCategory === 'SINGER_MV'
+                                  ? 'Nhạc ca sĩ'
+                                  : 'Karaoke'}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => void handleCheckSingleYoutube(ytId)}
+                                title="Bấm để kiểm tra lại trạng thái nhúng oEmbed"
+                                className={`w-fit text-[10px] font-medium hover:underline ${
+                                  isChecking
+                                    ? 'text-slate-300'
+                                    : status?.embeddable === true
+                                    ? 'text-emerald-400'
+                                    : status?.embeddable === false
+                                    ? 'text-rose-400'
+                                    : 'text-slate-500'
+                                }`}
+                              >
+                                {isChecking
+                                  ? 'Đang ktra...'
+                                  : status?.embeddable === true
+                                  ? 'Cho phép web'
+                                  : status?.embeddable === false
+                                  ? 'Bị chặn web'
+                                  : 'Kiểm tra oEmbed'}
+                              </button>
+                            </div>
+                          );
+                        })()}
                       </div>
                     </td>
                     <td className="py-2 px-3 text-slate-300">
@@ -788,6 +922,23 @@ export function SongCatalogPanel({
                       <option value="KARAOKE">Karaoke (Beat để hát)</option>
                       <option value="SINGER_MV">Nhạc ca sĩ hát (MV / Audio)</option>
                     </select>
+                  </label>
+                  <label className="flex flex-col gap-1 sm:col-span-2">
+                    <span className="text-xs text-slate-300">
+                      Link dự phòng ExoPlayer (MP4 / HLS — tùy chọn)
+                    </span>
+                    <input
+                      type="url"
+                      value={editingSong.fallbackMediaUrl ?? ''}
+                      placeholder="VD: https://server-cua-ban/stream/backup.mp4 (dùng khi YouTube lỗi)"
+                      onChange={(e) =>
+                        setEditingSong({
+                          ...editingSong,
+                          fallbackMediaUrl: e.target.value,
+                        })
+                      }
+                      className="rounded-lg bg-[#0B0D10] px-3 py-2 font-mono text-xs text-white ring-1 ring-white/10 focus:outline-none focus:ring-amber-500"
+                    />
                   </label>
                 </>
               ) : (

@@ -34,19 +34,38 @@ import type {
   DemoSettings,
   DemoSong,
   EffectBlendMode,
+  InAppGeneralSettings,
   KaraokeEffectItem,
   TvBannerItem,
   TVScreenMode,
 } from '../types';
 import { SquareAppIcon } from './AppIconPreview';
+import {
+  IN_APP_SETTINGS_KEY,
+  InAppSettingsOverlay,
+  loadInAppGeneralSettings,
+} from './InAppSettingsOverlay';
 import { KaraokeEffectOverlay } from './KaraokeEffectOverlay';
 import {
   ANDROID_LAUNCHER_APPS,
+  formatLauncherDate,
+  getEffectiveLauncherDate,
+  LAUNCHER_DATETIME_KEY,
   LauncherAppDrawerOverlay,
+  type LauncherDateTimeConfig,
+  LauncherDateTimeOverlay,
   LauncherNetworkOverlay,
+  loadLauncherDateTime,
   SixDashIcon,
 } from './LauncherOverlays';
 import { SongCardThumb, SongMiniThumb } from './SongCardThumb';
+import { VirtualKeyboardDock } from './VirtualKeyboardDock';
+import {
+  loadYoutubePlayerConfig,
+  saveYoutubePlayerConfig,
+  YT_PLAYER_CONFIG_EVENT,
+  type YoutubePlayerModeConfig,
+} from './YoutubePlayerModeCard';
 
 const EFFECT_AUTO_OFF_SECONDS = 20;
 const SOUNDCLOUD_URL_RE = /^https?:\/\/(?:www\.|m\.|on\.)?soundcloud\.com\/.+/i;
@@ -198,17 +217,25 @@ export function TVPreviewStage({
   const [liveYtResults, setLiveYtResults] = useState<DemoSong[]>([]);
   const [liveYtLoading, setLiveYtLoading] = useState(false);
   const [liveYtError, setLiveYtError] = useState<string | null>(null);
+  const [liveYtFilteredCount, setLiveYtFilteredCount] = useState(0);
   const [ytSearchNonce, setYtSearchNonce] = useState(0);
+  const [ytPlayerConfig, setYtPlayerConfig] = useState<YoutubePlayerModeConfig>(
+    loadYoutubePlayerConfig
+  );
+  const [autoFallbackActive, setAutoFallbackActive] = useState(false);
   const [vocalOsdText, setVocalOsdText] = useState<'MUSIC' | 'KARAOKE' | null>(null);
   const [showVolumeOsd, setShowVolumeOsd] = useState(false);
   const [ytThumbErr, setYtThumbErr] = useState(false);
   const [videoError, setVideoError] = useState<string | null>(null);
-  const [scLinkInput, setScLinkInput] = useState('');
-  const [scLinkError, setScLinkError] = useState<string | null>(null);
   const [effectSecondsLeft, setEffectSecondsLeft] = useState<number | null>(null);
   const [effectRunToken, setEffectRunToken] = useState(0);
   const [showAppDrawer, setShowAppDrawer] = useState(false);
   const [showNetworkPanel, setShowNetworkPanel] = useState(false);
+  const [showDateTimePanel, setShowDateTimePanel] = useState(false);
+  const [dateText, setDateText] = useState(() => formatLauncherDate(new Date()));
+  const [launcherDateTime, setLauncherDateTime] = useState<LauncherDateTimeConfig>(
+    loadLauncherDateTime
+  );
   const [pinnedAppIds, setPinnedAppIds] = useState<string[]>(() => {
     try {
       const raw = localStorage.getItem('karaoke_box_launcher_apps_v1');
@@ -240,15 +267,79 @@ export function TVPreviewStage({
     }
   });
   const [tvBannerIndex, setTvBannerIndex] = useState(0);
+  const [showInAppSettings, setShowInAppSettings] = useState(false);
+  const [inAppSettings, setInAppSettings] = useState<InAppGeneralSettings>(
+    loadInAppGeneralSettings
+  );
 
   const searchInputRef = useRef<HTMLInputElement>(null);
   const effectFileInputRef = useRef<HTMLInputElement>(null);
+  const tvFrameRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const ytFrameRef = useRef<HTMLIFrameElement>(null);
   const elapsedRef = useRef(elapsed);
   const pendingVideoTimeRef = useRef<number | null>(null);
   const vocalOsdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const volumeOsdTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const youtubeOriginParam =
+    typeof window !== 'undefined' && window.location.origin
+      ? `&origin=${encodeURIComponent(window.location.origin)}`
+      : '';
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(IN_APP_SETTINGS_KEY, JSON.stringify(inAppSettings));
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [inAppSettings]);
+
+  useEffect(() => {
+    const syncCfg = (ev: Event) => {
+      const detail = (ev as CustomEvent<YoutubePlayerModeConfig>).detail;
+      if (detail) {
+        setYtPlayerConfig(detail);
+      } else {
+        setYtPlayerConfig(loadYoutubePlayerConfig());
+      }
+    };
+    window.addEventListener(YT_PLAYER_CONFIG_EVENT, syncCfg);
+    window.addEventListener('storage', syncCfg);
+    return () => {
+      window.removeEventListener(YT_PLAYER_CONFIG_EVENT, syncCfg);
+      window.removeEventListener('storage', syncCfg);
+    };
+  }, []);
+
+  useEffect(() => {
+    setAutoFallbackActive(false);
+    if (
+      !currentSong ||
+      currentSong.sourceType !== 'YOUTUBE' ||
+      !currentSong.youtubeId.trim() ||
+      ytPlayerConfig.mode === 'exoplayer' ||
+      !ytPlayerConfig.autoFallbackToExo
+    ) {
+      return;
+    }
+    const id = currentSong.youtubeId.trim();
+    if (!/^[A-Za-z0-9_-]{11}$/.test(id)) return;
+    let cancelled = false;
+    fetch(`/api/youtube/check-embed?ids=${encodeURIComponent(id)}`)
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { results?: Record<string, boolean> } | null) => {
+        if (!cancelled && data?.results && data.results[id] === false) {
+          setAutoFallbackActive(true);
+        }
+      })
+      .catch(() => {
+        // Ignore transient network errors
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSong?.id, currentSong?.youtubeId, currentSong?.sourceType, ytPlayerConfig.mode, ytPlayerConfig.autoFallbackToExo]);
 
   useEffect(() => {
     if (tvBanners.length === 0) {
@@ -303,7 +394,7 @@ export function TVPreviewStage({
       setLiveYtError(null);
       try {
         const res = await fetch(
-          `/api/youtube/search?q=${encodeURIComponent(effectiveQuery)}`,
+          `/api/youtube/search?q=${encodeURIComponent(effectiveQuery)}&embedOnly=1`,
           { signal: controller.signal }
         );
         if (!res.ok) {
@@ -316,6 +407,7 @@ export function TVPreviewStage({
             channel: string;
             durationSec: number;
           }[];
+          filteredOutCount?: number;
         };
         if (cancelled) return;
         const mapped: DemoSong[] = (data.results ?? []).map((item, idx) => ({
@@ -335,6 +427,9 @@ export function TVPreviewStage({
           playCount: 0,
         }));
         setLiveYtResults(mapped);
+        setLiveYtFilteredCount(
+          typeof data.filteredOutCount === 'number' ? data.filteredOutCount : 0
+        );
       } catch (err) {
         if (cancelled) return;
         if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -439,20 +534,34 @@ export function TVPreviewStage({
   }, [elapsed]);
 
   useEffect(() => {
+    try {
+      localStorage.setItem(LAUNCHER_DATETIME_KEY, JSON.stringify(launcherDateTime));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [launcherDateTime]);
+
+  useEffect(() => {
+    const baseMs = launcherDateTime.autoSync
+      ? 0
+      : getEffectiveLauncherDate(launcherDateTime).getTime() - Date.now();
     const updateClock = () => {
-      const now = new Date();
+      const effective = launcherDateTime.autoSync
+        ? new Date()
+        : new Date(Date.now() + baseMs);
       setClockText(
-        now.toLocaleTimeString('vi-VN', {
+        effective.toLocaleTimeString('vi-VN', {
           hour: '2-digit',
           minute: '2-digit',
           hour12: !settings.use24hClock,
         })
       );
+      setDateText(formatLauncherDate(effective));
     };
     updateClock();
-    const timer = setInterval(updateClock, 30000);
+    const timer = setInterval(updateClock, 15000);
     return () => clearInterval(timer);
-  }, [settings.use24hClock]);
+  }, [settings.use24hClock, launcherDateTime]);
 
   useEffect(() => {
     setElapsed(0);
@@ -518,7 +627,7 @@ export function TVPreviewStage({
 
   // Silently auto-expand to full 16:9 after 15 seconds of inactivity on 'home' while playing
   useEffect(() => {
-    if (compact || screenMode !== 'home' || !currentSong || !isPlaying) return;
+    if (compact || screenMode !== 'home' || !currentSong || !isPlaying || showInAppSettings) return;
     if (autoFullLeft <= 0) {
       if (currentSong.sourceType === 'YOUTUBE') {
         setYoutubeSeekStart(Math.floor(elapsedRef.current));
@@ -534,7 +643,7 @@ export function TVPreviewStage({
       setAutoFullLeft((prev) => prev - 1);
     }, 1000);
     return () => clearTimeout(timer);
-  }, [compact, screenMode, currentSong, isPlaying, autoFullLeft, onChangeScreenMode]);
+  }, [compact, screenMode, currentSong, isPlaying, autoFullLeft, showInAppSettings, onChangeScreenMode]);
 
   useEffect(() => {
     if (!isPlaying || !currentSong) return;
@@ -626,15 +735,9 @@ export function TVPreviewStage({
     onSelectEffect?.(id);
   };
 
-  const handleSubmitSoundCloudLink = (mode: 'play' | 'queue', rawOverride?: string) => {
-    const candidate = (rawOverride ?? scLinkInput).trim();
-    const song = buildSoundCloudSong(candidate);
-    if (!song) {
-      setScLinkError('Vui lòng dán link SoundCloud hợp lệ (https://soundcloud.com/...).');
-      return;
-    }
-    setScLinkError(null);
-    if (rawOverride === undefined) setScLinkInput('');
+  const handleSubmitSoundCloudLink = (mode: 'play' | 'queue', rawOverride: string) => {
+    const song = buildSoundCloudSong(rawOverride.trim());
+    if (!song) return;
     if (mode === 'play') {
       onPlaySong(song);
     } else {
@@ -694,7 +797,11 @@ export function TVPreviewStage({
     <div className="flex flex-col gap-3">
       {/* Screen bezel */}
       <div className="relative rounded-2xl bg-[#050608] p-2.5 sm:p-3.5 ring-1 ring-white/10 shadow-2xl">
-        <div className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#090B0F] select-none">
+        <div
+          ref={tvFrameRef}
+          data-tv-frame="true"
+          className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#090B0F] select-none"
+        >
           {/* Background wallpaper */}
           {screenMode !== 'player' && activeWallpaper && !wallpaperErr && (
             <img
@@ -730,6 +837,7 @@ export function TVPreviewStage({
                   type="button"
                   onClick={() => {
                     setShowAppDrawer(false);
+                    setShowDateTimePanel(false);
                     setShowNetworkPanel(true);
                   }}
                   title="Thiết lập mạng Internet"
@@ -750,6 +858,7 @@ export function TVPreviewStage({
                   onClick={() => {
                     setShowAppDrawer(false);
                     setShowNetworkPanel(false);
+                    setShowDateTimePanel(false);
                     onOpenSettings();
                   }}
                   title="Cài đặt Android TV"
@@ -759,10 +868,29 @@ export function TVPreviewStage({
                   <Settings size={15} />
                 </button>
 
-                {settings.showClock && (
-                  <span className="ml-1 font-mono text-sm sm:text-base font-medium tabular-nums text-white">
-                    {clockText}
-                  </span>
+                {(settings.showClock || launcherDateTime.showDate) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowAppDrawer(false);
+                      setShowNetworkPanel(false);
+                      setShowDateTimePanel(true);
+                    }}
+                    title="Bấm để cài đặt ngày, tháng, năm & giờ"
+                    aria-label="Cài đặt ngày tháng năm và giờ"
+                    className="ml-1 flex flex-col items-end rounded-lg bg-black/35 px-2.5 py-1 ring-1 ring-white/10 backdrop-blur-sm hover:bg-white/15 transition leading-tight"
+                  >
+                    {settings.showClock && (
+                      <span className="font-mono text-sm sm:text-base font-semibold tabular-nums text-white">
+                        {clockText}
+                      </span>
+                    )}
+                    {launcherDateTime.showDate && (
+                      <span className="font-mono text-[10px] sm:text-[11px] font-medium tabular-nums text-slate-300">
+                        {dateText}
+                      </span>
+                    )}
+                  </button>
                 )}
               </div>
 
@@ -900,6 +1028,15 @@ export function TVPreviewStage({
                   onClose={() => setShowNetworkPanel(false)}
                 />
               )}
+
+              {showDateTimePanel && (
+                <LauncherDateTimeOverlay
+                  config={launcherDateTime}
+                  accentColor={settings.accentColor}
+                  onChange={setLauncherDateTime}
+                  onClose={() => setShowDateTimePanel(false)}
+                />
+              )}
             </div>
           )}
 
@@ -967,7 +1104,7 @@ export function TVPreviewStage({
 
                   <button
                     type="button"
-                    onClick={onOpenSettings}
+                    onClick={() => setShowInAppSettings(true)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-black/60 px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-white/15 backdrop-blur-sm hover:bg-black/75 hover:text-white transition whitespace-nowrap shrink-0"
                   >
                     <Settings size={14} />
@@ -1158,58 +1295,23 @@ export function TVPreviewStage({
                     </div>
                   ) : (
                     <div className="flex flex-1 min-h-0 flex-col gap-2">
-                      {pickerSource === 'YOUTUBE' && (
-                        <div className="flex flex-col gap-1 shrink-0">
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="url"
-                              value={scLinkInput}
-                              onChange={(e) => {
-                                setScLinkInput(e.target.value);
-                                if (scLinkError) setScLinkError(null);
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  handleSubmitSoundCloudLink('play');
-                                }
-                              }}
-                              placeholder="Dán link SoundCloud trực tiếp (https://soundcloud.com/...)..."
-                              aria-label="Dán link SoundCloud trực tiếp"
-                              className="min-w-0 flex-1 rounded-md bg-black/65 px-2.5 py-1 text-[11px] text-white placeholder:text-slate-400 ring-1 ring-white/15 focus:outline-none focus:ring-orange-400/70"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleSubmitSoundCloudLink('play')}
-                              className="rounded-md bg-orange-500 px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-orange-400 transition whitespace-nowrap shrink-0"
-                            >
-                              Phát
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => handleSubmitSoundCloudLink('queue')}
-                              className="rounded-md bg-white/10 px-2 py-1 text-[10px] font-semibold text-slate-200 hover:bg-white/20 transition whitespace-nowrap shrink-0"
-                            >
-                              Chờ
-                            </button>
+                      {pickerSource === 'YOUTUBE' &&
+                        (liveYtLoading || liveYtError || liveYtFilteredCount > 0) && (
+                          <div className="flex items-center justify-between gap-2 px-1 text-[10px] shrink-0">
+                            {liveYtLoading ? (
+                              <span className="inline-flex items-center gap-1.5 text-slate-300">
+                                <Loader2 size={11} className="animate-spin text-red-400" />
+                                <span>Đang tìm & lọc video cho phép phát web...</span>
+                              </span>
+                            ) : liveYtError ? (
+                              <span className="text-amber-300/90 truncate">{liveYtError}</span>
+                            ) : (
+                              <span className="text-emerald-300/90 truncate">
+                                Đã lọc bỏ {liveYtFilteredCount} video bị chủ kênh chặn phát web
+                              </span>
+                            )}
                           </div>
-                          {scLinkError && (
-                            <span className="text-[10px] text-amber-300 px-0.5">{scLinkError}</span>
-                          )}
-                        </div>
-                      )}
-                      {pickerSource === 'YOUTUBE' && (liveYtLoading || liveYtError) && (
-                        <div className="flex items-center justify-between gap-2 px-1 text-[10px] shrink-0">
-                          {liveYtLoading ? (
-                            <span className="inline-flex items-center gap-1.5 text-slate-300">
-                              <Loader2 size={11} className="animate-spin text-red-400" />
-                              <span>Đang tìm bài hát trên YouTube...</span>
-                            </span>
-                          ) : (
-                            <span className="text-amber-300/90 truncate">{liveYtError}</span>
-                          )}
-                        </div>
-                      )}
+                        )}
                       <div className="flex-1 overflow-y-auto pr-1">
                       {(() => {
                         const activeList =
@@ -1420,8 +1522,41 @@ export function TVPreviewStage({
                       ) : (
                         <div className="h-full w-full bg-black" />
                       )
-                    ) : currentSong.sourceType === 'YOUTUBE' ? (
-                      isPlaying ? (
+                    ) : currentSong.sourceType === 'YOUTUBE' ? (() => {
+                      const useExo =
+                        ytPlayerConfig.mode === 'exoplayer' || autoFallbackActive;
+                      const exoUrl =
+                        currentSong.fallbackMediaUrl?.trim() ||
+                        ytPlayerConfig.defaultFallbackUrl.trim();
+                      if (useExo) {
+                        return exoUrl ? (
+                          <div className="relative h-full w-full bg-black">
+                            <video
+                              ref={videoRef}
+                              key={`mini-exo-${exoUrl}`}
+                              src={exoUrl}
+                              autoPlay={isPlaying}
+                              playsInline
+                              controls={false}
+                              className="h-full w-full bg-black object-contain pointer-events-none"
+                              onEnded={onNextSong}
+                            />
+                            <span className="pointer-events-none absolute top-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-300 ring-1 ring-emerald-400/30">
+                              ExoPlayer dự phòng
+                            </span>
+                          </div>
+                        ) : (
+                          <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-[#0A0D12] p-3 text-center">
+                            <span className="text-[11px] font-semibold text-amber-300">
+                              Chưa có link ExoPlayer dự phòng
+                            </span>
+                            <span className="text-[9px] text-slate-400">
+                              Thêm link MP4/HLS trong Kho video → YouTube
+                            </span>
+                          </div>
+                        );
+                      }
+                      return isPlaying ? (
                         <iframe
                           ref={ytFrameRef}
                           key={`mini-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
@@ -1432,7 +1567,7 @@ export function TVPreviewStage({
                           className="h-full w-full pointer-events-none"
                           src={`https://www.youtube-nocookie.com/embed/${
                             currentSong.youtubeId || 'Zzn9-ATB9aU'
-                          }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1`}
+                          }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
                           title={currentSong.title}
                           allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                         />
@@ -1448,8 +1583,8 @@ export function TVPreviewStage({
                           onError={() => setYtThumbErr(true)}
                           className="h-full w-full object-cover pointer-events-none"
                         />
-                      )
-                    ) : currentSong.sourceType === 'SOUNDCLOUD' && isSoundCloudUrl(currentSong.mediaUrl) ? (
+                      );
+                    })() : currentSong.sourceType === 'SOUNDCLOUD' && isSoundCloudUrl(currentSong.mediaUrl) ? (
                       <iframe
                         key={`mini-sc-${currentSong.mediaUrl}-${replayToken}-${isPlaying ? 'p' : 's'}`}
                         title={currentSong.title}
@@ -1807,6 +1942,15 @@ export function TVPreviewStage({
                   </div>
                 </div>
               )}
+
+              {showInAppSettings && (
+                <InAppSettingsOverlay
+                  value={inAppSettings}
+                  accentColor={settings.accentColor}
+                  onChange={setInAppSettings}
+                  onClose={() => setShowInAppSettings(false)}
+                />
+              )}
             </div>
           )}
 
@@ -1861,9 +2005,63 @@ export function TVPreviewStage({
                     className="z-[5]"
                   />
                 </div>
-              ) : currentSong.sourceType === 'YOUTUBE' ? (
-                <div className="group relative flex-1 bg-black overflow-hidden">
-                  {isPlaying ? (
+              ) : currentSong.sourceType === 'YOUTUBE' ? (() => {
+                const useExo =
+                  ytPlayerConfig.mode === 'exoplayer' || autoFallbackActive;
+                const exoUrl =
+                  currentSong.fallbackMediaUrl?.trim() ||
+                  ytPlayerConfig.defaultFallbackUrl.trim();
+                return (
+                <div className="group relative flex-1 min-h-0 bg-black overflow-hidden">
+                  {useExo ? (
+                    exoUrl ? (
+                      <>
+                        <video
+                          ref={videoRef}
+                          key={`full-exo-${exoUrl}`}
+                          src={exoUrl}
+                          autoPlay={isPlaying}
+                          playsInline
+                          controls={false}
+                          className="h-full w-full bg-black object-contain pointer-events-none"
+                          onEnded={onNextSong}
+                        />
+                        <div className="pointer-events-none absolute top-3 left-3 z-[6] flex items-center gap-1.5 rounded-md bg-black/75 px-2.5 py-1 text-[11px] font-semibold text-emerald-300 ring-1 ring-emerald-400/30">
+                          <span>ExoPlayer dự phòng</span>
+                          {autoFallbackActive && (
+                            <span className="text-slate-300 font-normal">
+                              · Tự chuyển do YouTube bị chặn
+                            </span>
+                          )}
+                        </div>
+                      </>
+                    ) : (
+                      <div className="relative z-20 flex h-full w-full flex-col items-center justify-center gap-3 bg-[#090B10] p-6 text-center">
+                        <div className="text-sm font-semibold text-amber-300">
+                          ExoPlayer dự phòng chưa có link MP4 / HLS
+                        </div>
+                        <div className="max-w-md text-xs text-slate-400">
+                          Vào mục Kho video → YouTube để thêm link luồng dự phòng mặc định hoặc riêng cho bài hát này.
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const next: YoutubePlayerModeConfig = {
+                              ...ytPlayerConfig,
+                              mode: 'youtube',
+                            };
+                            setYtPlayerConfig(next);
+                            saveYoutubePlayerConfig(next);
+                            setAutoFallbackActive(false);
+                          }}
+                          style={{ backgroundColor: settings.accentColor }}
+                          className="rounded-lg px-4 py-2 text-xs font-semibold text-white hover:opacity-95 transition"
+                        >
+                          Chuyển về Mặc định YouTube
+                        </button>
+                      </div>
+                    )
+                  ) : isPlaying ? (
                     <iframe
                       ref={ytFrameRef}
                       key={`full-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
@@ -1874,7 +2072,7 @@ export function TVPreviewStage({
                       className="h-full w-full pointer-events-none"
                       src={`https://www.youtube-nocookie.com/embed/${
                         currentSong.youtubeId || 'Zzn9-ATB9aU'
-                      }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1`}
+                      }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
                       title={currentSong.title}
                       allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                       allowFullScreen
@@ -1898,14 +2096,17 @@ export function TVPreviewStage({
                     isPlaying={isPlaying}
                     className="z-[5]"
                   />
-                  <button
-                    type="button"
-                    onClick={() => switchScreenWithSync('home')}
-                    aria-label="Thu nhỏ khung hình"
-                    className="absolute inset-0 z-10 bg-transparent focus:outline-none cursor-pointer"
-                  />
+                  {!(useExo && !exoUrl) && (
+                    <button
+                      type="button"
+                      onClick={() => switchScreenWithSync('home')}
+                      aria-label="Thu nhỏ khung hình"
+                      className="absolute inset-0 z-10 bg-transparent focus:outline-none cursor-pointer"
+                    />
+                  )}
                 </div>
-              ) : currentSong.sourceType === 'SOUNDCLOUD' && isSoundCloudUrl(currentSong.mediaUrl) ? (
+                );
+              })() : currentSong.sourceType === 'SOUNDCLOUD' && isSoundCloudUrl(currentSong.mediaUrl) ? (
                 <div className="group relative flex-1 min-h-0 overflow-hidden bg-black">
                   <iframe
                     key={`full-sc-${currentSong.mediaUrl}-${replayToken}-${isPlaying ? 'p' : 's'}`}
@@ -2153,6 +2354,12 @@ export function TVPreviewStage({
               </div>
             </div>
           )}
+          {/* In-frame virtual keyboard for all inputs inside the TV Box screen */}
+          <VirtualKeyboardDock
+            accentColor={settings.accentColor}
+            embedded
+            scopeRef={tvFrameRef}
+          />
         </div>
       </div>
 

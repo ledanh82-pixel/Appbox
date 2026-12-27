@@ -1,5 +1,6 @@
 import {
   Cable,
+  CalendarClock,
   Check,
   Film,
   FolderOpen,
@@ -262,6 +263,232 @@ export function LauncherNetworkOverlay({
               </button>
             );
           })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+export const LAUNCHER_DATETIME_KEY = 'karaoke_box_launcher_datetime_v1';
+
+export interface LauncherDateTimeConfig {
+  autoSync: boolean;
+  showDate: boolean;
+  manualDate: string; // YYYY-MM-DD
+  manualTime: string; // HH:MM
+}
+
+function getLocalDateIso(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function getLocalTimeHm(d: Date): string {
+  const h = String(d.getHours()).padStart(2, '0');
+  const min = String(d.getMinutes()).padStart(2, '0');
+  return `${h}:${min}`;
+}
+
+export function getDefaultLauncherDateTime(): LauncherDateTimeConfig {
+  const now = new Date();
+  return {
+    autoSync: true,
+    showDate: true,
+    manualDate: getLocalDateIso(now),
+    manualTime: getLocalTimeHm(now),
+  };
+}
+
+export function loadLauncherDateTime(): LauncherDateTimeConfig {
+  const fallback = getDefaultLauncherDateTime();
+  try {
+    const raw = localStorage.getItem(LAUNCHER_DATETIME_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<LauncherDateTimeConfig>;
+    return {
+      autoSync: typeof parsed.autoSync === 'boolean' ? parsed.autoSync : true,
+      showDate: typeof parsed.showDate === 'boolean' ? parsed.showDate : true,
+      manualDate:
+        typeof parsed.manualDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(parsed.manualDate)
+          ? parsed.manualDate
+          : fallback.manualDate,
+      manualTime:
+        typeof parsed.manualTime === 'string' && /^\d{2}:\d{2}$/.test(parsed.manualTime)
+          ? parsed.manualTime
+          : fallback.manualTime,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function formatLauncherDate(d: Date): string {
+  const day = String(d.getDate()).padStart(2, '0');
+  const month = String(d.getMonth() + 1).padStart(2, '0');
+  const year = d.getFullYear();
+  return `${day}/${month}/${year}`;
+}
+
+export function getEffectiveLauncherDate(config: LauncherDateTimeConfig): Date {
+  if (config.autoSync) return new Date();
+  const [y, m, d] = config.manualDate.split('-').map(Number);
+  const [hh, mm] = config.manualTime.split(':').map(Number);
+  const dt = new Date(
+    Number.isFinite(y) ? y : new Date().getFullYear(),
+    Number.isFinite(m) ? m - 1 : new Date().getMonth(),
+    Number.isFinite(d) ? d : new Date().getDate(),
+    Number.isFinite(hh) ? hh : 0,
+    Number.isFinite(mm) ? mm : 0,
+    0
+  );
+  return dt;
+}
+
+interface LauncherDateTimeOverlayProps {
+  config: LauncherDateTimeConfig;
+  accentColor: string;
+  onChange: (next: LauncherDateTimeConfig) => void;
+  onClose: () => void;
+}
+
+export function LauncherDateTimeOverlay({
+  config,
+  accentColor,
+  onChange,
+  onClose,
+}: LauncherDateTimeOverlayProps) {
+  const handleResetNow = () => {
+    const now = new Date();
+    onChange({
+      ...config,
+      autoSync: true,
+      manualDate: getLocalDateIso(now),
+      manualTime: getLocalTimeHm(now),
+    });
+  };
+
+  return (
+    <div
+      className="absolute inset-0 z-30 flex items-center justify-center bg-black/65 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="w-full max-w-sm rounded-xl bg-[#0B0D10]/95 p-4 ring-1 ring-white/15 shadow-2xl"
+      >
+        <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2.5">
+          <div className="flex items-center gap-2">
+            <CalendarClock size={16} style={{ color: accentColor }} />
+            <span className="font-display text-xs sm:text-sm font-bold text-white">
+              Cài đặt Ngày, Tháng, Năm & Giờ
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Đóng"
+            className="rounded-md p-1 text-slate-400 hover:bg-white/10 hover:text-white transition"
+          >
+            <X size={15} />
+          </button>
+        </div>
+
+        <div className="flex flex-col gap-3 text-xs">
+          {/* Auto-sync toggle */}
+          <div className="flex items-center justify-between rounded-lg bg-[#141820] px-3 py-2.5 ring-1 ring-white/10">
+            <div>
+              <div className="font-medium text-white">Tự động theo giờ hệ thống</div>
+              <div className="text-[10px] text-slate-400">
+                Tắt để tự chỉnh ngày tháng năm thủ công
+              </div>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={config.autoSync}
+              onClick={() => onChange({ ...config, autoSync: !config.autoSync })}
+              style={config.autoSync ? { backgroundColor: accentColor } : undefined}
+              className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors ${
+                config.autoSync ? '' : 'bg-white/20'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                  config.autoSync ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Show date toggle */}
+          <div className="flex items-center justify-between rounded-lg bg-[#141820] px-3 py-2.5 ring-1 ring-white/10">
+            <span className="font-medium text-white">Hiển thị ngày tháng năm</span>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={config.showDate}
+              onClick={() => onChange({ ...config, showDate: !config.showDate })}
+              style={config.showDate ? { backgroundColor: accentColor } : undefined}
+              className={`relative inline-flex h-5 w-10 shrink-0 items-center rounded-full transition-colors ${
+                config.showDate ? '' : 'bg-white/20'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow transition-transform ${
+                  config.showDate ? 'translate-x-5' : 'translate-x-1'
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Manual Date & Time inputs */}
+          <div
+            className={`grid grid-cols-2 gap-2.5 transition-opacity ${
+              config.autoSync ? 'opacity-45 pointer-events-none' : 'opacity-100'
+            }`}
+          >
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-medium text-slate-300">
+                Ngày / Tháng / Năm
+              </span>
+              <input
+                type="date"
+                value={config.manualDate}
+                onChange={(e) => onChange({ ...config, manualDate: e.target.value })}
+                className="rounded-lg bg-[#141820] px-2.5 py-1.5 font-mono text-xs text-white ring-1 ring-white/15 focus:outline-none focus:ring-2 focus:ring-white/30"
+              />
+            </label>
+
+            <label className="flex flex-col gap-1">
+              <span className="text-[11px] font-medium text-slate-300">Giờ : Phút</span>
+              <input
+                type="time"
+                value={config.manualTime}
+                onChange={(e) => onChange({ ...config, manualTime: e.target.value })}
+                className="rounded-lg bg-[#141820] px-2.5 py-1.5 font-mono text-xs text-white ring-1 ring-white/15 focus:outline-none focus:ring-2 focus:ring-white/30"
+              />
+            </label>
+          </div>
+
+          <div className="mt-1 flex items-center justify-between gap-2 pt-1">
+            <button
+              type="button"
+              onClick={handleResetNow}
+              className="rounded-lg bg-white/8 px-3 py-1.5 text-[11px] font-medium text-slate-200 hover:bg-white/15 transition"
+            >
+              Đặt lại theo giờ máy
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              style={{ backgroundColor: accentColor, color: '#FFFFFF' }}
+              className="rounded-lg px-4 py-1.5 text-[11px] font-semibold hover:opacity-90 transition"
+            >
+              Xong
+            </button>
+          </div>
         </div>
       </div>
     </div>

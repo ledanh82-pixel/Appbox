@@ -8,6 +8,7 @@ import { IconEditorPanel } from './components/IconEditorPanel';
 import { SongCatalogPanel, type CatalogFilter } from './components/SongCatalogPanel';
 import { TVOutMonitor } from './components/TVOutMonitor';
 import { TVPreviewStage } from './components/TVPreviewStage';
+import { VirtualKeyboardDock } from './components/VirtualKeyboardDock';
 import { DEFAULT_SOUNDCLOUD_SONGS, DEFAULT_STATE } from './data/defaults';
 import { BUILTIN_EFFECTS } from './data/effects';
 import type {
@@ -1060,6 +1061,8 @@ export default function App() {
           {toast}
         </div>
       )}
+      {/* Global multi-language on-screen keyboard for inputs outside the TV Box frame */}
+      <VirtualKeyboardDock accentColor={accent} ignoreSelector="[data-tv-frame='true']" />
     </div>
   );
 }

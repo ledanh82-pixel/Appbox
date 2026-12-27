@@ -17,11 +17,21 @@ interface YoutubeSearchItem {
 interface CacheEntry {
   expiresAt: number;
   results: YoutubeSearchItem[];
+  filteredOutCount: number;
+}
+
+interface EmbedCacheEntry {
+  expiresAt: number;
+  embeddable: boolean;
 }
 
 const CACHE_TTL_MS = 3 * 60 * 1000;
+const EMBED_CACHE_TTL_MS = 30 * 60 * 1000;
 const MAX_CACHE_ENTRIES = 80;
+const MAX_EMBED_CACHE_ENTRIES = 500;
 const searchCache = new Map<string, CacheEntry>();
+const embedCache = new Map<string, EmbedCacheEntry>();
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
 
 function parseDurationToSec(label: string): number {
   const parts = label
@@ -98,18 +108,98 @@ function extractVideosFromYtInitialData(html: string): YoutubeSearchItem[] {
         durationSec: parseDurationToSec(durationLabel),
       });
 
-      if (results.length >= 18) return results;
+      if (results.length >= 28) return results;
     }
   }
 
   return results;
 }
 
-async function fetchYoutubeSearch(query: string): Promise<YoutubeSearchItem[]> {
-  const key = query.toLowerCase();
+async function checkYoutubeEmbeddable(videoId: string): Promise<boolean> {
+  if (!YOUTUBE_ID_RE.test(videoId)) return false;
+  const cached = embedCache.get(videoId);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.embeddable;
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 2500);
+  try {
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(
+      `https://www.youtube.com/watch?v=${videoId}`
+    )}&format=json`;
+    const res = await fetch(oembedUrl, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+    });
+    // 200 = owner allows web embedding; 401/403/404 = embedding disabled, private, or removed
+    const isEmbeddable = res.ok
+      ? true
+      : res.status === 401 || res.status === 403 || res.status === 404
+      ? false
+      : true;
+
+    if (res.ok || res.status === 401 || res.status === 403 || res.status === 404) {
+      if (embedCache.size >= MAX_EMBED_CACHE_ENTRIES) {
+        const oldestKey = embedCache.keys().next().value;
+        if (oldestKey) embedCache.delete(oldestKey);
+      }
+      embedCache.set(videoId, {
+        expiresAt: Date.now() + EMBED_CACHE_TTL_MS,
+        embeddable: isEmbeddable,
+      });
+    }
+    return isEmbeddable;
+  } catch {
+    // Fail open on transient network timeout so searches don't return blank
+    return true;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
+async function filterEmbeddableVideos(
+  candidates: YoutubeSearchItem[],
+  limit = 18
+): Promise<{ results: YoutubeSearchItem[]; filteredOutCount: number }> {
+  const BATCH_SIZE = 7;
+  const accepted: YoutubeSearchItem[] = [];
+  let filteredOutCount = 0;
+
+  for (let i = 0; i < candidates.length; i += BATCH_SIZE) {
+    const batch = candidates.slice(i, i + BATCH_SIZE);
+    const flags = await Promise.all(
+      batch.map((item) => checkYoutubeEmbeddable(item.youtubeId))
+    );
+    for (let j = 0; j < batch.length; j++) {
+      if (flags[j]) {
+        accepted.push(batch[j]);
+        if (accepted.length >= limit) {
+          return { results: accepted, filteredOutCount };
+        }
+      } else {
+        filteredOutCount++;
+      }
+    }
+  }
+
+  return { results: accepted, filteredOutCount };
+}
+
+async function fetchYoutubeSearch(
+  query: string,
+  embedOnly = true
+): Promise<{ results: YoutubeSearchItem[]; filteredOutCount: number }> {
+  const key = `${query.toLowerCase()}::embed=${embedOnly ? 1 : 0}`;
   const cached = searchCache.get(key);
   if (cached && cached.expiresAt > Date.now()) {
-    return cached.results;
+    return {
+      results: cached.results,
+      filteredOutCount: cached.filteredOutCount,
+    };
   }
 
   const controller = new AbortController();
@@ -131,7 +221,11 @@ async function fetchYoutubeSearch(query: string): Promise<YoutubeSearchItem[]> {
       throw new Error(`YouTube HTTP ${response.status}`);
     }
     const html = await response.text();
-    const results = extractVideosFromYtInitialData(html);
+    const candidates = extractVideosFromYtInitialData(html);
+
+    const { results, filteredOutCount } = embedOnly
+      ? await filterEmbeddableVideos(candidates, 18)
+      : { results: candidates.slice(0, 18), filteredOutCount: 0 };
 
     if (searchCache.size >= MAX_CACHE_ENTRIES) {
       const oldestKey = searchCache.keys().next().value;
@@ -140,9 +234,10 @@ async function fetchYoutubeSearch(query: string): Promise<YoutubeSearchItem[]> {
     searchCache.set(key, {
       expiresAt: Date.now() + CACHE_TTL_MS,
       results,
+      filteredOutCount,
     });
 
-    return results;
+    return { results, filteredOutCount };
   } finally {
     clearTimeout(timeout);
   }
@@ -156,15 +251,40 @@ async function startServer() {
   app.get('/api/youtube/search', async (req, res) => {
     const raw = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     const safeQuery = (raw || 'karaoke viet nam hay nhat').slice(0, 120);
+    const embedOnly = req.query.embedOnly !== '0';
 
     try {
-      const results = await fetchYoutubeSearch(safeQuery);
-      res.json({ query: safeQuery, results });
+      const { results, filteredOutCount } = await fetchYoutubeSearch(
+        safeQuery,
+        embedOnly
+      );
+      res.json({ query: safeQuery, results, filteredOutCount, embedOnly });
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Không thể tìm kiếm YouTube lúc này.';
-      res.status(502).json({ error: message, results: [] });
+      res.status(502).json({ error: message, results: [], filteredOutCount: 0 });
     }
+  });
+
+  app.get('/api/youtube/check-embed', async (req, res) => {
+    const raw = typeof req.query.ids === 'string' ? req.query.ids : '';
+    const ids = Array.from(
+      new Set(
+        raw
+          .split(',')
+          .map((s) => s.trim())
+          .filter((id) => YOUTUBE_ID_RE.test(id))
+      )
+    ).slice(0, 30);
+
+    if (ids.length === 0) {
+      return res.json({ results: {} });
+    }
+
+    const entries = await Promise.all(
+      ids.map(async (id) => [id, await checkYoutubeEmbeddable(id)] as const)
+    );
+    res.json({ results: Object.fromEntries(entries) });
   });
 
   if (!isProd) {
