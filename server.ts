@@ -287,6 +287,56 @@ async function startServer() {
     res.json({ results: Object.fromEntries(entries) });
   });
 
+  app.get('/api/app-update/check', async (req, res) => {
+    const defaultUrl =
+      'https://github.com/ledanh82-pixel/Appbox/releases/download/latest-apk/version.json';
+    const rawUrl = typeof req.query.url === 'string' ? req.query.url.trim() : '';
+    const targetUrl = rawUrl || defaultUrl;
+
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+        return res.status(400).json({ error: 'URL không hợp lệ.' });
+      }
+    } catch {
+      return res.status(400).json({ error: 'URL kiểm tra không đúng định dạng.' });
+    }
+
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 7000);
+    try {
+      const sep = targetUrl.includes('?') ? '&' : '?';
+      const response = await fetch(`${targetUrl}${sep}t=${Date.now()}`, {
+        signal: controller.signal,
+        headers: {
+          'Cache-Control': 'no-cache',
+          'User-Agent': 'KaraokeBox-Studio-Updater',
+        },
+      });
+      if (!response.ok) {
+        return res.status(response.status).json({
+          error: `Chưa có bản phát hành online tại URL này (HTTP ${response.status}).`,
+        });
+      }
+      const data = await response.json();
+      res.json({
+        versionCode: Number(data?.versionCode) || 0,
+        versionName:
+          typeof data?.versionName === 'string' ? data.versionName : '',
+        apkUrl: typeof data?.apkUrl === 'string' ? data.apkUrl : '',
+        releaseNotes:
+          typeof data?.releaseNotes === 'string' ? data.releaseNotes : '',
+        updatedAt: typeof data?.updatedAt === 'string' ? data.updatedAt : '',
+      });
+    } catch (err) {
+      const message =
+        err instanceof Error ? err.message : 'Không kết nối được máy chủ cập nhật.';
+      res.status(502).json({ error: message });
+    } finally {
+      clearTimeout(timeout);
+    }
+  });
+
   if (!isProd) {
     const vite = await createViteServer({
       server: { middlewareMode: true },

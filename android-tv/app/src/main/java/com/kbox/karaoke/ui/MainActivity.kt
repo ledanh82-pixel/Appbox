@@ -17,6 +17,7 @@ import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputMethodManager
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
@@ -32,12 +33,16 @@ import android.widget.ProgressBar
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
+import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
+import com.kbox.karaoke.BuildConfig
 import com.kbox.karaoke.R
+import com.kbox.karaoke.data.AppUpdateInfo
+import com.kbox.karaoke.data.AppUpdateManager
 import com.kbox.karaoke.data.EffectType
 import com.kbox.karaoke.data.KaraokeSong
 import com.kbox.karaoke.data.SourceType
@@ -81,6 +86,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvQueueHeader: TextView
     private lateinit var btnPlayPause: Button
     private lateinit var btnVocal: Button
+    private lateinit var btnSettings: Button
+    private lateinit var updateBanner: LinearLayout
+    private lateinit var tvUpdateBannerText: TextView
     private lateinit var rvCatalog: RecyclerView
     private lateinit var rvQueue: RecyclerView
 
@@ -93,6 +101,8 @@ class MainActivity : AppCompatActivity() {
     private var youtubeCurrentSec: Int = 0
     private var youtubeDurationSec: Int = 0
     private var activeYoutubeId: String = ""
+    private var youtubeRetriedDirect: Boolean = false
+    private var latestUpdateInfo: AppUpdateInfo? = null
     private var searchJob: Job? = null
     private var autoSkipJob: Job? = null
     private var activeEffect: EffectType = EffectType.NONE
@@ -188,6 +198,9 @@ class MainActivity : AppCompatActivity() {
         tvQueueHeader = findViewById(R.id.tvQueueHeader)
         btnPlayPause = findViewById(R.id.btnPlayPause)
         btnVocal = findViewById(R.id.btnVocal)
+        btnSettings = findViewById(R.id.btnSettings)
+        updateBanner = findViewById(R.id.updateBanner)
+        tvUpdateBannerText = findViewById(R.id.tvUpdateBannerText)
         rvCatalog = findViewById(R.id.rvCatalog)
         rvQueue = findViewById(R.id.rvQueue)
 
@@ -205,6 +218,9 @@ class MainActivity : AppCompatActivity() {
         mainHandler.post(progressRunnable)
         scheduleAutoFullscreen()
         triggerYoutubeSearch("", immediate = true)
+        if (AppUpdateManager.isAutoCheckEnabled(this)) {
+            checkForAppUpdateSilently()
+        }
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -220,6 +236,12 @@ class MainActivity : AppCompatActivity() {
             useWideViewPort = true
             mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
             allowFileAccess = false
+            userAgentString =
+                "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Mobile Safari/537.36"
+        }
+        runCatching {
+            CookieManager.getInstance().setAcceptCookie(true)
+            CookieManager.getInstance().setAcceptThirdPartyCookies(youtubeWebView, true)
         }
         youtubeWebView.addJavascriptInterface(YoutubeJsBridge(), "AndroidYT")
         youtubeWebView.webChromeClient = WebChromeClient()
@@ -241,11 +263,13 @@ class MainActivity : AppCompatActivity() {
 
     private fun buildYoutubePlayerHtml(videoId: String): String {
         val safeId = videoId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+        val appOrigin = "https://$packageName"
         return """
             <!DOCTYPE html>
             <html>
             <head>
               <meta name="viewport" content="width=device-width,initial-scale=1.0,maximum-scale=1.0,user-scalable=no" />
+              <meta name="referrer" content="strict-origin-when-cross-origin" />
               <style>
                 html, body {
                   margin: 0;
@@ -273,6 +297,7 @@ class MainActivity : AppCompatActivity() {
                 var progressTimer = null;
                 function onYouTubeIframeAPIReady() {
                   ytPlayer = new YT.Player('player', {
+                    host: 'https://www.youtube-nocookie.com',
                     width: '100%',
                     height: '100%',
                     videoId: '$safeId',
@@ -285,7 +310,9 @@ class MainActivity : AppCompatActivity() {
                       iv_load_policy: 3,
                       disablekb: 1,
                       modestbranding: 1,
-                      origin: 'https://www.youtube.com'
+                      enablejsapi: 1,
+                      widget_referrer: '$appOrigin',
+                      origin: '$appOrigin'
                     },
                     events: {
                       onReady: function(e) {
@@ -325,6 +352,7 @@ class MainActivity : AppCompatActivity() {
         isYoutubeMode = true
         isYoutubePlaying = true
         activeYoutubeId = song.youtubeId
+        youtubeRetriedDirect = false
         youtubeCurrentSec = 0
         youtubeDurationSec = song.durationSec
         tvElapsed.text = "00:00"
@@ -340,12 +368,25 @@ class MainActivity : AppCompatActivity() {
 
         val html = buildYoutubePlayerHtml(song.youtubeId)
         youtubeWebView.loadDataWithBaseURL(
-            "https://www.youtube.com",
+            "https://$packageName/",
             html,
             "text/html",
             "UTF-8",
             null
         )
+    }
+
+    private fun retryYoutubeDirectEmbed(videoId: String) {
+        val safeId = videoId.filter { it.isLetterOrDigit() || it == '_' || it == '-' }
+        if (safeId.isEmpty()) return
+        val appOrigin = "https://$packageName"
+        val headers = mapOf(
+            "Referer" to "$appOrigin/",
+            "Referrer-Policy" to "strict-origin-when-cross-origin"
+        )
+        val url = "https://www.youtube-nocookie.com/embed/$safeId" +
+            "?autoplay=1&controls=0&rel=0&playsinline=1&fs=0&modestbranding=1&origin=$appOrigin&widget_referrer=$appOrigin"
+        youtubeWebView.loadUrl(url, headers)
     }
 
     private fun stopYoutubeEmbedded() {
@@ -410,8 +451,13 @@ class MainActivity : AppCompatActivity() {
         fun onError(code: Int) {
             mainHandler.post {
                 if (!isYoutubeMode) return@post
+                if ((code == 152 || code == 153) && !youtubeRetriedDirect && activeYoutubeId.isNotBlank()) {
+                    youtubeRetriedDirect = true
+                    retryYoutubeDirectEmbed(activeYoutubeId)
+                    return@post
+                }
                 val msg = when (code) {
-                    101, 150, 153 -> "Chủ kênh chặn phát nhúng video này."
+                    101, 150, 152, 153 -> "Chủ kênh hoặc YouTube chặn phát nhúng video này (mã $code)."
                     100 -> "Video đã bị xóa hoặc ở chế độ riêng tư."
                     else -> "Không phát được video YouTube (mã $code)."
                 }
@@ -482,6 +528,22 @@ class MainActivity : AppCompatActivity() {
             resetAutoFullscreen()
             activeTab = ActiveTab.EFFECTS
             renderCatalog()
+        }
+
+        btnSettings.setOnClickListener {
+            hideKeyboard()
+            mainHandler.removeCallbacks(autoFullRunnable)
+            showSettingsUpdateDialog(autoDownloadIfAvailable = false)
+        }
+        updateBanner.setOnClickListener {
+            hideKeyboard()
+            mainHandler.removeCallbacks(autoFullRunnable)
+            showSettingsUpdateDialog(autoDownloadIfAvailable = false)
+        }
+        findViewById<Button>(R.id.btnBannerUpdate).setOnClickListener {
+            hideKeyboard()
+            mainHandler.removeCallbacks(autoFullRunnable)
+            showSettingsUpdateDialog(autoDownloadIfAvailable = true)
         }
 
         // Luôn hiện nút X: bấm 1 giữ KARAOKE, bấm 2 xóa hết, bấm 3 trả về KARAOKE
@@ -633,6 +695,150 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         })
+    }
+
+    private fun checkForAppUpdateSilently() {
+        uiScope.launch {
+            val result = AppUpdateManager.checkForUpdate(this@MainActivity)
+            result.onSuccess { info ->
+                latestUpdateInfo = info
+                if (info.hasUpdate) {
+                    btnSettings.text = "Cài đặt •"
+                    tvUpdateBannerText.text = "Có phiên bản mới v${info.versionName}: ${info.releaseNotes}"
+                    updateBanner.visibility = View.VISIBLE
+                } else {
+                    btnSettings.text = "Cài đặt"
+                    updateBanner.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun showSettingsUpdateDialog(autoDownloadIfAvailable: Boolean) {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_settings_update, null)
+        val tvCurrent = dialogView.findViewById<TextView>(R.id.tvCurrentVersion)
+        val tvStatus = dialogView.findViewById<TextView>(R.id.tvUpdateStatus)
+        val pbDownload = dialogView.findViewById<ProgressBar>(R.id.pbUpdateDownload)
+        val etManifest = dialogView.findViewById<EditText>(R.id.etManifestUrl)
+        val btnCheck = dialogView.findViewById<Button>(R.id.btnCheckUpdateNow)
+        val btnInstall = dialogView.findViewById<Button>(R.id.btnInstallUpdateNow)
+        val btnClose = dialogView.findViewById<Button>(R.id.btnCloseUpdateDialog)
+
+        tvCurrent.text = "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME} (mã ${BuildConfig.VERSION_CODE})"
+        etManifest.setText(AppUpdateManager.getManifestUrl(this))
+
+        val dialog = AlertDialog.Builder(this)
+            .setView(dialogView)
+            .setCancelable(true)
+            .create()
+
+        var pendingInfo: AppUpdateInfo? = latestUpdateInfo
+
+        fun renderUpdateInfo(info: AppUpdateInfo?) {
+            pendingInfo = info
+            if (info == null) {
+                btnInstall.isEnabled = false
+                return
+            }
+            if (info.hasUpdate) {
+                btnSettings.text = "Cài đặt •"
+                tvUpdateBannerText.text = "Có phiên bản mới v${info.versionName}: ${info.releaseNotes}"
+                updateBanner.visibility = View.VISIBLE
+                tvStatus.text = "Có phiên bản mới: v${info.versionName} (mã ${info.versionCode})\nGhi chú: ${info.releaseNotes}"
+                btnInstall.isEnabled = true
+                btnInstall.text = "Cập nhật online"
+            } else {
+                btnSettings.text = "Cài đặt"
+                updateBanner.visibility = View.GONE
+                tvStatus.text = "Ứng dụng đang ở phiên bản mới nhất (v${BuildConfig.VERSION_NAME})."
+                btnInstall.isEnabled = false
+                btnInstall.text = "Đã mới nhất"
+            }
+        }
+
+        fun runDownloadAndInstall(info: AppUpdateInfo) {
+            if (!AppUpdateManager.canInstallPackages(this)) {
+                Toast.makeText(
+                    this,
+                    "Hãy bật quyền 'Cài đặt ứng dụng không rõ nguồn gốc' cho KBox rồi bấm lại.",
+                    Toast.LENGTH_LONG
+                ).show()
+                AppUpdateManager.openInstallPermissionSettings(this)
+                return
+            }
+            btnCheck.isEnabled = false
+            btnInstall.isEnabled = false
+            pbDownload.visibility = View.VISIBLE
+            pbDownload.progress = 0
+            tvStatus.text = "Đang tải bản cập nhật v${info.versionName}... 0%"
+
+            uiScope.launch {
+                val dl = AppUpdateManager.downloadApk(this@MainActivity, info.apkUrl) { pct ->
+                    mainHandler.post {
+                        pbDownload.progress = pct
+                        tvStatus.text = "Đang tải bản cập nhật v${info.versionName}... $pct%"
+                    }
+                }
+                btnCheck.isEnabled = true
+                dl.onSuccess { file ->
+                    tvStatus.text = "Tải xong! Đang mở trình cài đặt Android..."
+                    runCatching {
+                        AppUpdateManager.launchApkInstaller(this@MainActivity, file)
+                    }.onFailure { err ->
+                        tvStatus.text = "Không mở được trình cài đặt: ${err.message}"
+                        btnInstall.isEnabled = true
+                    }
+                }.onFailure { err ->
+                    tvStatus.text = "Lỗi tải bản cập nhật: ${err.message}"
+                    btnInstall.isEnabled = true
+                }
+            }
+        }
+
+        fun runCheckNow() {
+            val url = etManifest.text.toString().trim()
+            AppUpdateManager.setManifestUrl(this, url)
+            btnCheck.isEnabled = false
+            btnInstall.isEnabled = false
+            tvStatus.text = "Đang kiểm tra phiên bản mới online..."
+            uiScope.launch {
+                val result = AppUpdateManager.checkForUpdate(this@MainActivity, url)
+                btnCheck.isEnabled = true
+                result.onSuccess { info ->
+                    latestUpdateInfo = info
+                    renderUpdateInfo(info)
+                }.onFailure { err ->
+                    tvStatus.text = "Chưa kiểm tra được bản mới:\n${err.message}"
+                }
+            }
+        }
+
+        renderUpdateInfo(pendingInfo)
+
+        btnClose.setOnClickListener {
+            dialog.dismiss()
+            resetAutoFullscreen()
+        }
+        btnCheck.setOnClickListener {
+            runCheckNow()
+        }
+        btnInstall.setOnClickListener {
+            val info = pendingInfo
+            if (info != null && info.hasUpdate) {
+                runDownloadAndInstall(info)
+            }
+        }
+
+        dialog.setOnDismissListener {
+            resetAutoFullscreen()
+        }
+        dialog.show()
+
+        if (autoDownloadIfAvailable && pendingInfo?.hasUpdate == true) {
+            runDownloadAndInstall(pendingInfo!!)
+        } else if (pendingInfo == null) {
+            runCheckNow()
+        }
     }
 
     private fun triggerYoutubeSearch(rawQuery: String, immediate: Boolean = false) {

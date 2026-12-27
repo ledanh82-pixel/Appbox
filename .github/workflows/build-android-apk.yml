@@ -2,11 +2,19 @@ name: Build Android TV APK
 
 on:
   workflow_dispatch:
+    inputs:
+      release_notes:
+        description: 'Ghi chú bản cập nhật (hiện trên TV Box)'
+        required: false
+        default: 'Sửa lỗi và cải tiến hiệu năng.'
   push:
     branches: [ main ]
     paths:
       - 'android-tv/**'
       - '.github/workflows/build-android-apk.yml'
+
+permissions:
+  contents: write
 
 jobs:
   build-apk:
@@ -30,11 +38,62 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      - name: Build Debug APK
-        run: gradle assembleDebug --stacktrace
+      # Giữ cùng chữ ký debug keystore qua các lần build để TV Box cập nhật đè không xung đột chữ ký
+      - name: Cache Android debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: kbox-debug-keystore-v1
+          save-always: true
+
+      - name: Build Debug APK with auto-increment version
+        run: |
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="1.0.${{ github.run_number }}"
+          gradle assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --stacktrace
+          mkdir -p release-out
+          cp app/build/outputs/apk/debug/app-debug.apk release-out/KBoxKaraokeTV-latest.apk
+
+      - name: Generate version.json for online OTA update
+        env:
+          COMMIT_MSG: ${{ github.event.head_commit.message }}
+          INPUT_NOTES: ${{ github.event.inputs.release_notes }}
+        run: |
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="1.0.${{ github.run_number }}"
+          UPDATED_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          APK_URL="https://github.com/${{ github.repository }}/releases/download/latest-apk/KBoxKaraokeTV-latest.apk"
+          RAW_NOTES="${INPUT_NOTES:-$COMMIT_MSG}"
+          if [ -z "$RAW_NOTES" ]; then
+            RAW_NOTES="Bản cập nhật sửa lỗi và cải tiến."
+          fi
+          python3 - "$VERSION_CODE" "$VERSION_NAME" "$APK_URL" "$RAW_NOTES" "$UPDATED_AT" << 'EOF'
+          import json, sys
+          data = {
+              "versionCode": int(sys.argv[1]),
+              "versionName": sys.argv[2],
+              "apkUrl": sys.argv[3],
+              "releaseNotes": sys.argv[4].splitlines()[0][:240],
+              "updatedAt": sys.argv[5],
+          }
+          with open("release-out/version.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, ensure_ascii=False, indent=2)
+          EOF
+          cat release-out/version.json
+
+      - name: Publish latest APK & version.json to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: "KBox Karaoke TV v1.0.${{ github.run_number }}"
+          body: "Bản cập nhật tự động từ GitHub Actions (mã phiên bản ${{ github.run_number }}). TV Box sẽ tự động phát hiện và cho phép cập nhật online trong mục Cài đặt."
+          make_latest: "true"
+          files: |
+            android-tv/release-out/KBoxKaraokeTV-latest.apk
+            android-tv/release-out/version.json
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: KBoxKaraokeTV-debug-apk
-          path: android-tv/app/build/outputs/apk/debug/app-debug.apk
+          path: android-tv/release-out/KBoxKaraokeTV-latest.apk

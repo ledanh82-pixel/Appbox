@@ -8,14 +8,23 @@ android {
     compileSdk = 35
 
     defaultConfig {
+        val ciVersionCode = (project.findProperty("versionCode") as String?)?.toIntOrNull() ?: 1
+        val ciVersionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.$ciVersionCode"
+
         applicationId = "com.kbox.karaoke"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = ciVersionCode
+        versionName = ciVersionName
 
         // Thay địa chỉ server của bạn tại đây (dùng IP LAN hoặc domain HTTPS)
         buildConfigField("String", "API_BASE_URL", "\"http://192.168.1.10:3000\"")
+        // URL kiểm tra phiên bản mới online (GitHub Releases của repo ledanh82-pixel/Appbox)
+        buildConfigField(
+            "String",
+            "UPDATE_MANIFEST_URL",
+            "\"https://github.com/ledanh82-pixel/Appbox/releases/download/latest-apk/version.json\""
+        )
     }
 
     buildFeatures {
