@@ -11,9 +11,12 @@
         android:id="@+id/homeLayout"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:baselineAligned="false"
+        android:descendantFocusability="beforeDescendants"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
         android:orientation="horizontal"
-        android:padding="14dp"
-        android:baselineAligned="false">
+        android:padding="14dp">
 
         <!-- LEFT COLUMN (Search + List + 4 bottom tabs) -->
         <LinearLayout
@@ -39,6 +42,7 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@android:color/transparent"
+                    android:cursorVisible="false"
                     android:hint="@string/search_hint"
                     android:imeOptions="actionSearch"
                     android:inputType="text"
@@ -153,6 +157,32 @@
                     app:surface_type="texture_view"
                     app:use_controller="false" />
 
+                <!-- Embedded YouTube IFrame Player (stays inside the app, no external browser!) -->
+                <WebView
+                    android:id="@+id/youtubeWebView"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="#000000"
+                    android:visibility="gone" />
+
+                <!-- Inline message overlay when a YouTube channel blocks embedding -->
+                <TextView
+                    android:id="@+id/tvPlayerMessage"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="center"
+                    android:layout_marginStart="14dp"
+                    android:layout_marginEnd="14dp"
+                    android:background="#CC090C11"
+                    android:gravity="center"
+                    android:paddingStart="12dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="12dp"
+                    android:paddingBottom="10dp"
+                    android:textColor="@color/kbox_text"
+                    android:textSize="12sp"
+                    android:visibility="gone" />
+
                 <!-- Transparent Particle Effect Overlay -->
                 <com.kbox.karaoke.ui.EffectOverlayView
                     android:id="@+id/effectOverlay"
@@ -160,6 +190,15 @@
                     android:layout_height="match_parent"
                     android:clickable="false"
                     android:focusable="false" />
+
+                <!-- Tap shield so tapping mini/fullscreen toggles cleanly even over WebView -->
+                <View
+                    android:id="@+id/playerTapShield"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@android:color/transparent"
+                    android:clickable="true"
+                    android:focusable="true" />
 
                 <!-- Transient centered OSD for KARAOKE / MUSIC -->
                 <TextView

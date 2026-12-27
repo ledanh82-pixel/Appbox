@@ -13,6 +13,16 @@
     android:paddingEnd="12dp"
     android:paddingBottom="10dp">
 
+    <ImageView
+        android:id="@+id/imgSongThumb"
+        android:layout_width="64dp"
+        android:layout_height="36dp"
+        android:layout_marginEnd="10dp"
+        android:background="#1A1F28"
+        android:contentDescription="@null"
+        android:scaleType="centerCrop"
+        android:visibility="gone" />
+
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
