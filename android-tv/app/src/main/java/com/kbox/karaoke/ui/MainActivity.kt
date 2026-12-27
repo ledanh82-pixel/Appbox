@@ -2,6 +2,7 @@ package com.kbox.karaoke.ui
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.pm.ActivityInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -10,6 +11,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.text.Editable
+import android.text.InputType
 import android.text.TextWatcher
 import android.view.KeyEvent
 import android.view.LayoutInflater
@@ -37,6 +39,7 @@ import android.widget.TextView
 import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -224,6 +227,7 @@ class MainActivity : AppCompatActivity() {
 
         setupCustomKeyboard()
         setupYoutubeWebView()
+        applySavedGeneralSettings()
         loadSavedPosterBitmap()
 
         rvCatalog.layoutManager = LinearLayoutManager(this)
@@ -245,6 +249,20 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun getPosterPrefs() = getSharedPreferences("kbox_player_prefs", Context.MODE_PRIVATE)
+
+    private fun applySavedGeneralSettings() {
+        val prefs = getPosterPrefs()
+        val orient = prefs.getString("touch_orientation", "landscape")
+        requestedOrientation = if (orient == "portrait") {
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+        }
+        val maxVol = prefs.getInt("max_volume", 15).coerceIn(10, 15)
+        val defVol = prefs.getInt("default_volume", 10).coerceIn(0, maxVol)
+        val pct = ((defVol / 15f) * 100f).toInt().coerceIn(0, 100)
+        youtubeVolumePercent = playerManager.setVolumePercent(pct)
+    }
 
     private fun updateIdlePosterImage() {
         if (!::ivIdlePoster.isInitialized) return
@@ -722,17 +740,17 @@ class MainActivity : AppCompatActivity() {
         btnSettings.setOnClickListener {
             hideKeyboard()
             mainHandler.removeCallbacks(autoFullRunnable)
-            showSettingsUpdateDialog(autoDownloadIfAvailable = false)
+            showSettingsUpdateDialog(autoDownloadIfAvailable = false, initialTab = "general")
         }
         updateBanner.setOnClickListener {
             hideKeyboard()
             mainHandler.removeCallbacks(autoFullRunnable)
-            showSettingsUpdateDialog(autoDownloadIfAvailable = false)
+            showSettingsUpdateDialog(autoDownloadIfAvailable = false, initialTab = "update")
         }
         findViewById<Button>(R.id.btnBannerUpdate).setOnClickListener {
             hideKeyboard()
             mainHandler.removeCallbacks(autoFullRunnable)
-            showSettingsUpdateDialog(autoDownloadIfAvailable = true)
+            showSettingsUpdateDialog(autoDownloadIfAvailable = true, initialTab = "update")
         }
 
         // Luôn hiện nút X: bấm 1 giữ KARAOKE, bấm 2 xóa hết, bấm 3 trả về KARAOKE
@@ -920,25 +938,266 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showSettingsUpdateDialog(autoDownloadIfAvailable: Boolean) {
+    private fun showSettingsUpdateDialog(
+        autoDownloadIfAvailable: Boolean,
+        initialTab: String = "general"
+    ) {
+        val prefs = getPosterPrefs()
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_settings_update, null)
+
+        val btnTabGeneral = dialogView.findViewById<Button>(R.id.btnSettingsTabGeneral)
+        val btnTabUpdate = dialogView.findViewById<Button>(R.id.btnSettingsTabUpdate)
+        val panelGeneral = dialogView.findViewById<View>(R.id.panelSettingsGeneral)
+        val panelUpdate = dialogView.findViewById<View>(R.id.panelSettingsUpdate)
+
+        // Tab 1: Cài đặt chung
+        val btnKbAndroid = dialogView.findViewById<Button>(R.id.btnKbAndroid)
+        val btnKbGboard = dialogView.findViewById<Button>(R.id.btnKbGboard)
+        val btnOrientLandscape = dialogView.findViewById<Button>(R.id.btnOrientLandscape)
+        val btnOrientPortrait = dialogView.findViewById<Button>(R.id.btnOrientPortrait)
+        val swAutoStartBoot = dialogView.findViewById<SwitchCompat>(R.id.swAutoStartBoot)
+        val sbBootDelay = dialogView.findViewById<SeekBar>(R.id.sbBootDelay)
+        val tvBootDelayValue = dialogView.findViewById<TextView>(R.id.tvBootDelayValue)
+        val sbDefaultVolume = dialogView.findViewById<SeekBar>(R.id.sbDefaultVolume)
+        val tvDefaultVolumeValue = dialogView.findViewById<TextView>(R.id.tvDefaultVolumeValue)
+        val sbMaxVolume = dialogView.findViewById<SeekBar>(R.id.sbMaxVolume)
+        val tvMaxVolumeValue = dialogView.findViewById<TextView>(R.id.tvMaxVolumeValue)
+        val etRoomControlIp = dialogView.findViewById<EditText>(R.id.etRoomControlIp)
+        val swRequirePasscode = dialogView.findViewById<SwitchCompat>(R.id.swRequirePasscode)
+        val tvPasscodeState = dialogView.findViewById<TextView>(R.id.tvPasscodeState)
+        val btnLinkAll = dialogView.findViewById<Button>(R.id.btnLinkAll)
+        val btnLinkHotspot = dialogView.findViewById<Button>(R.id.btnLinkHotspot)
+        val btnLinkIp = dialogView.findViewById<Button>(R.id.btnLinkIp)
+        val btnWifiAuto = dialogView.findViewById<Button>(R.id.btnWifiAuto)
+        val btnWifiAlwaysOn = dialogView.findViewById<Button>(R.id.btnWifiAlwaysOn)
+        val btnWifiManual = dialogView.findViewById<Button>(R.id.btnWifiManual)
+        val etWifiPassword = dialogView.findViewById<EditText>(R.id.etWifiPassword)
+        val btnToggleWifiPassword = dialogView.findViewById<Button>(R.id.btnToggleWifiPassword)
+        val etPoster = dialogView.findViewById<EditText>(R.id.etPosterUrl)
+
+        // Tab 2: Cập nhật ứng dụng
         val tvCurrent = dialogView.findViewById<TextView>(R.id.tvCurrentVersion)
+        val swAutoCheckUpdate = dialogView.findViewById<SwitchCompat>(R.id.swAutoCheckUpdate)
         val tvStatus = dialogView.findViewById<TextView>(R.id.tvUpdateStatus)
         val pbDownload = dialogView.findViewById<ProgressBar>(R.id.pbUpdateDownload)
         val etManifest = dialogView.findViewById<EditText>(R.id.etManifestUrl)
-        val etPoster = dialogView.findViewById<EditText>(R.id.etPosterUrl)
         val btnCheck = dialogView.findViewById<Button>(R.id.btnCheckUpdateNow)
         val btnInstall = dialogView.findViewById<Button>(R.id.btnInstallUpdateNow)
         val btnClose = dialogView.findViewById<Button>(R.id.btnCloseUpdateDialog)
 
+        fun styleToggleBtn(btn: Button, active: Boolean) {
+            btn.setBackgroundResource(if (active) R.drawable.bg_btn_accent else R.drawable.bg_btn_dark)
+            btn.setTextColor(
+                if (active) Color.WHITE else Color.parseColor("#94A3B8")
+            )
+        }
+
+        fun selectTab(tab: String) {
+            val isUpdate = tab == "update"
+            panelGeneral.visibility = if (isUpdate) View.GONE else View.VISIBLE
+            panelUpdate.visibility = if (isUpdate) View.VISIBLE else View.GONE
+            styleToggleBtn(btnTabGeneral, !isUpdate)
+            styleToggleBtn(btnTabUpdate, isUpdate)
+        }
+
+        btnTabGeneral.setOnClickListener { selectTab("general") }
+        btnTabUpdate.setOnClickListener { selectTab("update") }
+
+        // Load General settings
+        var kbTheme = prefs.getString("keyboard_theme", "android").orEmpty()
+        fun refreshKbButtons() {
+            styleToggleBtn(btnKbAndroid, kbTheme != "gboard")
+            styleToggleBtn(btnKbGboard, kbTheme == "gboard")
+        }
+        refreshKbButtons()
+        btnKbAndroid.setOnClickListener {
+            kbTheme = "android"
+            prefs.edit().putString("keyboard_theme", kbTheme).apply()
+            customKeyboard.refreshTheme()
+            refreshKbButtons()
+        }
+        btnKbGboard.setOnClickListener {
+            kbTheme = "gboard"
+            prefs.edit().putString("keyboard_theme", kbTheme).apply()
+            customKeyboard.refreshTheme()
+            refreshKbButtons()
+        }
+
+        var orient = prefs.getString("touch_orientation", "landscape").orEmpty()
+        fun refreshOrientButtons() {
+            styleToggleBtn(btnOrientLandscape, orient != "portrait")
+            styleToggleBtn(btnOrientPortrait, orient == "portrait")
+        }
+        refreshOrientButtons()
+        btnOrientLandscape.setOnClickListener {
+            orient = "landscape"
+            prefs.edit().putString("touch_orientation", orient).apply()
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            refreshOrientButtons()
+        }
+        btnOrientPortrait.setOnClickListener {
+            orient = "portrait"
+            prefs.edit().putString("touch_orientation", orient).apply()
+            requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            refreshOrientButtons()
+        }
+
+        swAutoStartBoot.isChecked = prefs.getBoolean("auto_start_on_boot", true)
+        swAutoStartBoot.setOnCheckedChangeListener { _, checked ->
+            prefs.edit().putBoolean("auto_start_on_boot", checked).apply()
+        }
+
+        val bootDelay = prefs.getInt("boot_delay_sec", 5).coerceIn(0, 50)
+        sbBootDelay.progress = bootDelay
+        tvBootDelayValue.text = "$bootDelay giây"
+        sbBootDelay.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                tvBootDelayValue.text = "$progress giây"
+                if (fromUser) prefs.edit().putInt("boot_delay_sec", progress).apply()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+        })
+
+        var maxVol = prefs.getInt("max_volume", 15).coerceIn(10, 15)
+        var defVol = prefs.getInt("default_volume", 10).coerceIn(0, maxVol)
+        fun refreshVolumeLabels() {
+            sbMaxVolume.progress = (maxVol - 10).coerceIn(0, 5)
+            tvMaxVolumeValue.text = "$maxVol / 15"
+            sbDefaultVolume.progress = defVol.coerceIn(0, 15)
+            tvDefaultVolumeValue.text = "$defVol / 15"
+        }
+        refreshVolumeLabels()
+        sbDefaultVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                defVol = progress.coerceAtMost(maxVol)
+                if (sbDefaultVolume.progress != defVol) sbDefaultVolume.progress = defVol
+                tvDefaultVolumeValue.text = "$defVol / 15"
+                prefs.edit().putInt("default_volume", defVol).apply()
+                val pct = ((defVol / 15f) * 100f).toInt().coerceIn(0, 100)
+                youtubeVolumePercent = playerManager.setVolumePercent(pct)
+                if (isYoutubeMode) evalYoutubeJs("if(ytPlayer)ytPlayer.setVolume($pct);")
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+        })
+        sbMaxVolume.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(sb: SeekBar?, progress: Int, fromUser: Boolean) {
+                if (!fromUser) return
+                maxVol = (10 + progress).coerceIn(10, 15)
+                if (defVol > maxVol) {
+                    defVol = maxVol
+                    sbDefaultVolume.progress = defVol
+                }
+                refreshVolumeLabels()
+                prefs.edit()
+                    .putInt("max_volume", maxVol)
+                    .putInt("default_volume", defVol)
+                    .apply()
+            }
+            override fun onStartTrackingTouch(sb: SeekBar?) = Unit
+            override fun onStopTrackingTouch(sb: SeekBar?) = Unit
+        })
+
+        etRoomControlIp.setText(prefs.getString("room_control_ip", "").orEmpty())
+
+        val reqPasscode = prefs.getBoolean("require_passcode", false)
+        swRequirePasscode.isChecked = reqPasscode
+        tvPasscodeState.text = if (reqPasscode) "Đang bật" else "Đang tắt"
+        swRequirePasscode.setOnCheckedChangeListener { _, checked ->
+            tvPasscodeState.text = if (checked) "Đang bật" else "Đang tắt"
+            prefs.edit().putBoolean("require_passcode", checked).apply()
+        }
+
+        var linkMode = prefs.getString("link_mode", "wifi_lan_hotspot").orEmpty()
+        fun refreshLinkButtons() {
+            styleToggleBtn(btnLinkAll, linkMode != "hotspot" && linkMode != "network_ip")
+            styleToggleBtn(btnLinkHotspot, linkMode == "hotspot")
+            styleToggleBtn(btnLinkIp, linkMode == "network_ip")
+        }
+        refreshLinkButtons()
+        btnLinkAll.setOnClickListener {
+            linkMode = "wifi_lan_hotspot"
+            prefs.edit().putString("link_mode", linkMode).apply()
+            refreshLinkButtons()
+        }
+        btnLinkHotspot.setOnClickListener {
+            linkMode = "hotspot"
+            prefs.edit().putString("link_mode", linkMode).apply()
+            refreshLinkButtons()
+        }
+        btnLinkIp.setOnClickListener {
+            linkMode = "network_ip"
+            prefs.edit().putString("link_mode", linkMode).apply()
+            refreshLinkButtons()
+        }
+
+        var wifiMode = prefs.getString("wifi_hotspot_mode", "auto").orEmpty()
+        fun refreshWifiButtons() {
+            styleToggleBtn(btnWifiAuto, wifiMode != "always_on" && wifiMode != "manual")
+            styleToggleBtn(btnWifiAlwaysOn, wifiMode == "always_on")
+            styleToggleBtn(btnWifiManual, wifiMode == "manual")
+        }
+        refreshWifiButtons()
+        btnWifiAuto.setOnClickListener {
+            wifiMode = "auto"
+            prefs.edit().putString("wifi_hotspot_mode", wifiMode).apply()
+            refreshWifiButtons()
+        }
+        btnWifiAlwaysOn.setOnClickListener {
+            wifiMode = "always_on"
+            prefs.edit().putString("wifi_hotspot_mode", wifiMode).apply()
+            refreshWifiButtons()
+        }
+        btnWifiManual.setOnClickListener {
+            wifiMode = "manual"
+            prefs.edit().putString("wifi_hotspot_mode", wifiMode).apply()
+            refreshWifiButtons()
+        }
+
+        etWifiPassword.setText(prefs.getString("wifi_password", "").orEmpty())
+        var wifiPwdVisible = false
+        btnToggleWifiPassword.setOnClickListener {
+            wifiPwdVisible = !wifiPwdVisible
+            etWifiPassword.inputType = if (wifiPwdVisible) {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+            } else {
+                InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            }
+            etWifiPassword.setSelection(etWifiPassword.text?.length ?: 0)
+            btnToggleWifiPassword.text = if (wifiPwdVisible) "Ẩn" else "Hiện"
+        }
+
+        etPoster.setText(prefs.getString("poster_url", "").orEmpty())
+
+        // Load Update settings
         tvCurrent.text = "Phiên bản hiện tại: v${BuildConfig.VERSION_NAME} (mã ${BuildConfig.VERSION_CODE})"
+        swAutoCheckUpdate.isChecked = AppUpdateManager.isAutoCheckEnabled(this)
+        swAutoCheckUpdate.setOnCheckedChangeListener { _, checked ->
+            AppUpdateManager.setAutoCheckEnabled(this, checked)
+        }
         etManifest.setText(AppUpdateManager.getManifestUrl(this))
-        etPoster.setText(getPosterPrefs().getString("poster_url", "").orEmpty())
 
         val dialog = AlertDialog.Builder(this)
             .setView(dialogView)
             .setCancelable(true)
             .create()
+
+        dialog.setOnShowListener {
+            val w = (resources.displayMetrics.widthPixels * 0.90f).toInt()
+            dialog.window?.setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        fun persistTextInputs() {
+            val posterUrl = etPoster.text.toString().trim()
+            prefs.edit()
+                .putString("room_control_ip", etRoomControlIp.text.toString().trim())
+                .putString("wifi_password", etWifiPassword.text.toString())
+                .putString("poster_url", posterUrl)
+                .apply()
+            loadSavedPosterBitmap()
+        }
 
         var pendingInfo: AppUpdateInfo? = latestUpdateInfo
 
@@ -950,6 +1209,7 @@ class MainActivity : AppCompatActivity() {
             }
             if (info.hasUpdate) {
                 btnSettings.text = "Cài đặt •"
+                btnTabUpdate.text = "2. Cập nhật ứng dụng •"
                 tvUpdateBannerText.text = "Có phiên bản mới v${info.versionName}: ${info.releaseNotes}"
                 updateBanner.visibility = View.VISIBLE
                 tvStatus.text = "Có phiên bản mới: v${info.versionName} (mã ${info.versionCode})\nGhi chú: ${info.releaseNotes}"
@@ -957,6 +1217,7 @@ class MainActivity : AppCompatActivity() {
                 btnInstall.text = "Cập nhật online"
             } else {
                 btnSettings.text = "Cài đặt"
+                btnTabUpdate.text = "2. Cập nhật ứng dụng"
                 updateBanner.visibility = View.GONE
                 tvStatus.text = "Ứng dụng đang ở phiên bản mới nhất (v${BuildConfig.VERSION_NAME})."
                 btnInstall.isEnabled = false
@@ -1022,18 +1283,15 @@ class MainActivity : AppCompatActivity() {
         }
 
         renderUpdateInfo(pendingInfo)
+        selectTab(initialTab)
 
         btnClose.setOnClickListener {
-            val posterUrl = etPoster.text.toString().trim()
-            getPosterPrefs().edit().putString("poster_url", posterUrl).apply()
-            loadSavedPosterBitmap()
+            persistTextInputs()
             dialog.dismiss()
             resetAutoFullscreen()
         }
         btnCheck.setOnClickListener {
-            val posterUrl = etPoster.text.toString().trim()
-            getPosterPrefs().edit().putString("poster_url", posterUrl).apply()
-            loadSavedPosterBitmap()
+            persistTextInputs()
             runCheckNow()
         }
         btnInstall.setOnClickListener {
@@ -1044,16 +1302,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         dialog.setOnDismissListener {
-            val posterUrl = etPoster.text.toString().trim()
-            getPosterPrefs().edit().putString("poster_url", posterUrl).apply()
-            loadSavedPosterBitmap()
+            persistTextInputs()
             resetAutoFullscreen()
         }
         dialog.show()
 
         if (autoDownloadIfAvailable && pendingInfo?.hasUpdate == true) {
             runDownloadAndInstall(pendingInfo!!)
-        } else if (pendingInfo == null) {
+        } else if (initialTab == "update" && pendingInfo == null) {
             runCheckNow()
         }
     }

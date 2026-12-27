@@ -82,11 +82,16 @@ class KaraokePlayerManager(
         return vocalOn
     }
 
-    /** Tăng hoặc giảm âm lượng chính xác từng bước 5% */
-    fun adjustVolumeByStep(deltaPercent: Int): Int {
-        volumePercent = (volumePercent + deltaPercent).coerceIn(0, 100)
+    /** Đặt âm lượng tuyệt đối theo phần trăm (0–100%) */
+    fun setVolumePercent(percent: Int): Int {
+        volumePercent = percent.coerceIn(0, 100)
         player.volume = volumePercent / 100f
         return volumePercent
+    }
+
+    /** Tăng hoặc giảm âm lượng chính xác từng bước 5% */
+    fun adjustVolumeByStep(deltaPercent: Int): Int {
+        return setVolumePercent(volumePercent + deltaPercent)
     }
 
     fun release() {
