@@ -463,14 +463,13 @@ export default function App() {
       setQueueIds(rest.map((s) => s.id));
       setIsPlaying(true);
       notify(`Chuyển bài: ${next.title}`);
-    } else if (state.songs.length > 0) {
-      const idx = state.songs.findIndex((s) => s.id === currentSongId);
-      const next = state.songs[(idx + 1) % state.songs.length];
-      setCurrentSongId(next.id);
-      setIsPlaying(true);
-      notify(`Chuyển bài: ${next.title}`);
+    } else {
+      // Hàng đợi trống: dừng phát và quay về ảnh/video Demo, không tự phát bài YouTube hay Server
+      setCurrentSongId(null);
+      setIsPlaying(false);
+      notify('Hàng đợi trống — hiển thị ảnh/video Demo.');
     }
-  }, [queue, state.songs, currentSongId, notify]);
+  }, [queue, notify]);
 
   const addToQueue = useCallback(
     (song: DemoSong) => {

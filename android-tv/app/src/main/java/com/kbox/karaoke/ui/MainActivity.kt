@@ -73,6 +73,9 @@ class MainActivity : AppCompatActivity() {
     private lateinit var playerManager: KaraokePlayerManager
     private lateinit var playerView: PlayerView
     private lateinit var youtubeWebView: WebView
+    private lateinit var idlePosterContainer: FrameLayout
+    private lateinit var ivIdlePoster: ImageView
+    private lateinit var idleDemoBrand: LinearLayout
     private lateinit var tvPlayerMessage: TextView
     private lateinit var effectOverlay: EffectOverlayView
     private lateinit var playerTapShield: View
@@ -192,6 +195,9 @@ class MainActivity : AppCompatActivity() {
         playerView = findViewById(R.id.playerView)
         playerView.player = playerManager.player
         youtubeWebView = findViewById(R.id.youtubeWebView)
+        idlePosterContainer = findViewById(R.id.idlePosterContainer)
+        ivIdlePoster = findViewById(R.id.ivIdlePoster)
+        idleDemoBrand = findViewById(R.id.idleDemoBrand)
         tvPlayerMessage = findViewById(R.id.tvPlayerMessage)
         effectOverlay = findViewById(R.id.effectOverlay)
         playerTapShield = findViewById(R.id.playerTapShield)
@@ -223,9 +229,10 @@ class MainActivity : AppCompatActivity() {
         rvCatalog.layoutManager = LinearLayoutManager(this)
         rvQueue.layoutManager = LinearLayoutManager(this)
 
-        queueSongs.addAll(serverSongs.take(3))
+        // Khởi đầu hàng đợi trống và hiển thị ảnh Demo/Poster, không tự phát bài YouTube hay Server
         renderQueue()
         renderCatalog()
+        showIdlePosterState()
 
         setupControls()
         hideKeyboard()
@@ -239,10 +246,53 @@ class MainActivity : AppCompatActivity() {
 
     private fun getPosterPrefs() = getSharedPreferences("kbox_player_prefs", Context.MODE_PRIVATE)
 
+    private fun updateIdlePosterImage() {
+        if (!::ivIdlePoster.isInitialized) return
+        val bmp = customPosterBitmap
+        if (bmp != null) {
+            ivIdlePoster.setImageBitmap(bmp)
+            idleDemoBrand.visibility = View.GONE
+        } else {
+            ivIdlePoster.setImageDrawable(null)
+            idleDemoBrand.visibility = View.VISIBLE
+        }
+    }
+
+    private fun setPlayPauseUi(playing: Boolean) {
+        btnPlayPause.text = if (playing) "Dừng" else "Phát"
+        val iconRes = if (playing) R.drawable.ic_pause else R.drawable.ic_play
+        btnPlayPause.setCompoundDrawablesWithIntrinsicBounds(0, iconRes, 0, 0)
+    }
+
+    private fun setVocalUi(vocalOn: Boolean) {
+        btnVocal.text = if (vocalOn) "Lời T2" else "Beat T1"
+        val iconRes = if (vocalOn) R.drawable.ic_mic else R.drawable.ic_mic_off
+        btnVocal.setCompoundDrawablesWithIntrinsicBounds(0, iconRes, 0, 0)
+    }
+
+    private fun showIdlePosterState() {
+        stopYoutubeEmbedded()
+        playerManager.player.stop()
+        playerManager.player.clearMediaItems()
+        currentSong = null
+        playerView.visibility = View.GONE
+        tvPlayerMessage.visibility = View.GONE
+        youtubeWebView.visibility = View.GONE
+        updateIdlePosterImage()
+        idlePosterContainer.visibility = View.VISIBLE
+        tvElapsed.text = "00:00"
+        tvDuration.text = "00:00"
+        seekBar.max = 1
+        seekBar.progress = 0
+        setPlayPauseUi(false)
+        setVocalUi(false)
+    }
+
     private fun loadSavedPosterBitmap() {
         val url = getPosterPrefs().getString("poster_url", "").orEmpty().trim()
         if (url.isEmpty()) {
             customPosterBitmap = null
+            updateIdlePosterImage()
             return
         }
         uiScope.launch {
@@ -254,6 +304,7 @@ class MainActivity : AppCompatActivity() {
                 }.getOrNull()
             }
             customPosterBitmap = bmp
+            updateIdlePosterImage()
         }
     }
 
@@ -422,10 +473,12 @@ class MainActivity : AppCompatActivity() {
         seekBar.progress = 0
 
         playerManager.player.pause()
+        idlePosterContainer.visibility = View.GONE
         playerView.visibility = View.GONE
         tvPlayerMessage.visibility = View.GONE
         youtubeWebView.visibility = View.VISIBLE
-        btnPlayPause.text = "Dừng"
+        setPlayPauseUi(true)
+        setVocalUi(false)
 
         val html = buildYoutubePlayerHtml(song.youtubeId)
         youtubeWebView.loadDataWithBaseURL(
@@ -471,7 +524,7 @@ class MainActivity : AppCompatActivity() {
             mainHandler.post {
                 if (isYoutubeMode) {
                     isYoutubePlaying = true
-                    btnPlayPause.text = "Dừng"
+                    setPlayPauseUi(true)
                     tvPlayerMessage.visibility = View.GONE
                 }
             }
@@ -484,12 +537,12 @@ class MainActivity : AppCompatActivity() {
                 when (state) {
                     1 -> { // PLAYING
                         isYoutubePlaying = true
-                        btnPlayPause.text = "Dừng"
+                        setPlayPauseUi(true)
                         tvPlayerMessage.visibility = View.GONE
                     }
                     2 -> { // PAUSED
                         isYoutubePlaying = false
-                        btnPlayPause.text = "Phát"
+                        setPlayPauseUi(false)
                     }
                     0 -> { // ENDED
                         isYoutubePlaying = false
@@ -745,19 +798,32 @@ class MainActivity : AppCompatActivity() {
         btnPlayPause.setOnClickListener {
             hideKeyboard()
             resetAutoFullscreen()
+            if (currentSong == null) {
+                if (queueSongs.isNotEmpty()) {
+                    playNextSong()
+                } else {
+                    showIdlePosterState()
+                    Toast.makeText(
+                        this,
+                        "Hàng đợi trống — hiển thị ảnh Demo.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+                return@setOnClickListener
+            }
             if (isYoutubeMode) {
                 if (isYoutubePlaying) {
                     evalYoutubeJs("if(ytPlayer)ytPlayer.pauseVideo();")
                     isYoutubePlaying = false
-                    btnPlayPause.text = "Phát"
+                    setPlayPauseUi(false)
                 } else {
                     evalYoutubeJs("if(ytPlayer)ytPlayer.playVideo();")
                     isYoutubePlaying = true
-                    btnPlayPause.text = "Dừng"
+                    setPlayPauseUi(true)
                 }
             } else {
                 val playing = playerManager.togglePlayPause()
-                btnPlayPause.text = if (playing) "Dừng" else "Phát"
+                setPlayPauseUi(playing)
             }
         }
         findViewById<Button>(R.id.btnNext).setOnClickListener {
@@ -768,6 +834,10 @@ class MainActivity : AppCompatActivity() {
         findViewById<Button>(R.id.btnReplay).setOnClickListener {
             hideKeyboard()
             resetAutoFullscreen()
+            if (currentSong == null) {
+                showIdlePosterState()
+                return@setOnClickListener
+            }
             if (isYoutubeMode) {
                 evalYoutubeJs("if(ytPlayer){ytPlayer.seekTo(0,true);ytPlayer.playVideo();}")
                 youtubeCurrentSec = 0
@@ -775,16 +845,16 @@ class MainActivity : AppCompatActivity() {
             } else {
                 playerManager.replay()
             }
-            btnPlayPause.text = "Dừng"
+            setPlayPauseUi(true)
         }
         btnVocal.setOnClickListener {
             hideKeyboard()
             resetAutoFullscreen()
             if (isYoutubeMode) {
                 showVocalOsd("BEAT YOUTUBE")
-            } else {
+            } else if (currentSong != null) {
                 val vocalOn = playerManager.toggleVocalTrack()
-                btnVocal.text = if (vocalOn) "Lời T2" else "Beat T1"
+                setVocalUi(vocalOn)
                 showVocalOsd(if (vocalOn) "MUSIC" else "KARAOKE")
             }
         }
@@ -1021,18 +1091,21 @@ class MainActivity : AppCompatActivity() {
     private fun playSong(song: KaraokeSong) {
         hideKeyboard()
         currentSong = song
-        btnPlayPause.text = "Dừng"
+        setPlayPauseUi(true)
         tvDuration.text = formatDuration(song.durationSec)
         if (song.mediaUrl.startsWith("http")) {
             stopYoutubeEmbedded()
+            idlePosterContainer.visibility = View.GONE
             playerView.visibility = View.VISIBLE
             playerManager.playStream(song.mediaUrl)
         } else if (song.sourceType == SourceType.YOUTUBE && song.youtubeId.isNotBlank()) {
             // Thử server stream MP4/HLS trước; nếu không có, phát nhúng trực tiếp trong khung video của app
             uiScope.launch {
                 val url = resolver.resolveYoutubeStreamUrl(song.youtubeId)
+                if (currentSong?.id != song.id) return@launch
                 if (url != null) {
                     stopYoutubeEmbedded()
+                    idlePosterContainer.visibility = View.GONE
                     playerView.visibility = View.VISIBLE
                     playerManager.playStream(url)
                 } else {
@@ -1041,7 +1114,10 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             stopYoutubeEmbedded()
-            playerView.visibility = View.VISIBLE
+            idlePosterContainer.visibility = View.VISIBLE
+            updateIdlePosterImage()
+            playerView.visibility = View.GONE
+            setPlayPauseUi(false)
             Toast.makeText(
                 this,
                 "Bài này chưa có đường dẫn file phát trực tiếp.",
@@ -1051,7 +1127,16 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun playNextSong() {
-        if (queueSongs.isEmpty()) return
+        if (queueSongs.isEmpty()) {
+            // Hàng đợi trống: dừng phát và quay về ảnh Demo/Poster, không tự phát bài YouTube hay Server
+            showIdlePosterState()
+            Toast.makeText(
+                this,
+                "Hàng đợi trống — hiển thị ảnh Demo.",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
         val next = queueSongs.removeAt(0)
         renderQueue()
         playSong(next)
@@ -1095,11 +1180,11 @@ class MainActivity : AppCompatActivity() {
         val resume = Runnable {
             if (isYoutubeMode) {
                 isYoutubePlaying = true
-                btnPlayPause.text = "Dừng"
+                setPlayPauseUi(true)
                 evalYoutubeJs("if(ytPlayer && typeof ytPlayer.playVideo==='function'){ytPlayer.playVideo();}")
             } else if (!playerManager.player.isPlaying && currentSong != null) {
                 playerManager.player.play()
-                btnPlayPause.text = "Dừng"
+                setPlayPauseUi(true)
             }
         }
         mainHandler.postDelayed(resume, 90L)
@@ -1113,6 +1198,7 @@ class MainActivity : AppCompatActivity() {
         val movedViews = listOf<View>(
             playerView,
             youtubeWebView,
+            idlePosterContainer,
             tvPlayerMessage,
             effectOverlay,
             playerTapShield

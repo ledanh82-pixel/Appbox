@@ -76,8 +76,11 @@
                     android:layout_height="match_parent"
                     android:layout_marginStart="8dp"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableStart="@drawable/ic_settings"
+                    android:drawablePadding="5dp"
+                    android:gravity="center_vertical"
                     android:minWidth="0dp"
-                    android:paddingStart="12dp"
+                    android:paddingStart="11dp"
                     android:paddingEnd="12dp"
                     android:text="Cài đặt"
                     android:textAllCaps="false"
@@ -233,6 +236,56 @@
                     android:background="#000000"
                     android:visibility="gone" />
 
+                <!-- Idle Demo / Poster view shown when queue is empty (no auto-play of random songs) -->
+                <FrameLayout
+                    android:id="@+id/idlePosterContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_idle_demo_poster"
+                    android:visibility="visible">
+
+                    <ImageView
+                        android:id="@+id/ivIdlePoster"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:contentDescription="@null"
+                        android:scaleType="centerCrop" />
+
+                    <LinearLayout
+                        android:id="@+id/idleDemoBrand"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:layout_gravity="center"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:padding="12dp">
+
+                        <ImageView
+                            android:layout_width="36dp"
+                            android:layout_height="36dp"
+                            android:alpha="0.85"
+                            android:contentDescription="@null"
+                            android:src="@drawable/ic_mic" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="6dp"
+                            android:text="KaraokeBox Studio"
+                            android:textColor="@color/kbox_text"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="2dp"
+                            android:text="Chọn bài hát để bắt đầu phát"
+                            android:textColor="@color/kbox_text_muted"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                </FrameLayout>
+
                 <!-- Inline message overlay when a YouTube channel blocks embedding -->
                 <TextView
                     android:id="@+id/tvPlayerMessage"
@@ -359,7 +412,7 @@
             <!-- EXACT 6 CONTROL BUTTONS: 1.Phát/Dừng 2.Qua bài 3.Phát lại 4.Lời T1/T2 5.Giảm 6.Tăng -->
             <LinearLayout
                 android:layout_width="match_parent"
-                android:layout_height="44dp"
+                android:layout_height="54dp"
                 android:layout_marginTop="6dp"
                 android:orientation="horizontal">
 
@@ -370,7 +423,17 @@
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_accent"
-                    android:text="Dừng"
+                    android:drawableTop="@drawable/ic_play"
+                    android:drawablePadding="2dp"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="2dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="5dp"
+                    android:singleLine="true"
+                    android:text="Phát"
                     android:textAllCaps="false"
                     android:textColor="#FFFFFF"
                     android:textSize="10sp"
@@ -383,6 +446,16 @@
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableTop="@drawable/ic_skip_forward"
+                    android:drawablePadding="2dp"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="2dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="5dp"
+                    android:singleLine="true"
                     android:text="Qua bài"
                     android:textAllCaps="false"
                     android:textColor="@color/kbox_text"
@@ -395,6 +468,16 @@
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableTop="@drawable/ic_replay"
+                    android:drawablePadding="2dp"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="2dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="5dp"
+                    android:singleLine="true"
                     android:text="Phát lại"
                     android:textAllCaps="false"
                     android:textColor="@color/kbox_text"
@@ -407,6 +490,16 @@
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableTop="@drawable/ic_mic_off"
+                    android:drawablePadding="2dp"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="2dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="5dp"
+                    android:singleLine="true"
                     android:text="Beat T1"
                     android:textAllCaps="false"
                     android:textColor="@color/kbox_text"
@@ -419,6 +512,16 @@
                     android:layout_marginEnd="4dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableTop="@drawable/ic_volume_down"
+                    android:drawablePadding="2dp"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="2dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="5dp"
+                    android:singleLine="true"
                     android:text="Giảm"
                     android:textAllCaps="false"
                     android:textColor="@color/kbox_text"
@@ -430,6 +533,16 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableTop="@drawable/ic_volume_up"
+                    android:drawablePadding="2dp"
+                    android:gravity="center"
+                    android:minWidth="0dp"
+                    android:minHeight="0dp"
+                    android:paddingStart="2dp"
+                    android:paddingTop="7dp"
+                    android:paddingEnd="2dp"
+                    android:paddingBottom="5dp"
+                    android:singleLine="true"
                     android:text="Tăng"
                     android:textAllCaps="false"
                     android:textColor="@color/kbox_text"
