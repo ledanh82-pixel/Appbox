@@ -114,6 +114,7 @@ export function SongCardThumb({
 
   return (
     <div
+      data-ui-el="songCard"
       style={
         isCurrent
           ? { boxShadow: `0 0 0 1.5px ${accentColor}` }
@@ -126,6 +127,7 @@ export function SongCardThumb({
       <div className="relative aspect-video w-full overflow-hidden bg-[#0B0D10]">
         <button
           type="button"
+          data-theme-ignore="true"
           onClick={() => onAddToQueue(song)}
           title="Chạm để thêm vào danh sách chờ"
           className="block h-full w-full text-left focus:outline-none"

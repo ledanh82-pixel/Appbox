@@ -26,6 +26,7 @@ import type {
   YoutubeVideoQuality,
 } from '../types';
 import { getAppStrings } from '../utils/i18n';
+import { UiThemeCustomizerCard } from './UiThemeCustomizerCard';
 
 export const IN_APP_SETTINGS_KEY = 'karaoke_box_general_settings_v1';
 const DEVICE_ID_KEY = 'karaoke_box_device_mac_id_v1';
@@ -81,13 +82,19 @@ export const DEFAULT_IN_APP_GENERAL_SETTINGS: InAppGeneralSettings = {
     soundcloud: true,
     effects: true,
   },
+  tabColors: {
+    karaoke: '#F59E0B',
+    youtube: '#EF4444',
+    soundcloud: '#F97316',
+    effects: '#A855F7',
+  },
   greetingText: '',
   greetingTextColor: '#FCD34D',
   greetingStrokeColor: '#000000',
   language: 'vi',
   scoringEnabled: false,
   disallowPrioritize: false,
-  showQrOnTv: false,
+  showQrOnTv: true,
   combinedSearch: false,
   hddPath: 'ADBOX.COM.VN',
   hddMounted: false,
@@ -159,6 +166,28 @@ export function loadInAppGeneralSettings(): InAppGeneralSettings {
         soundcloud: typeof vt?.soundcloud === 'boolean' ? vt.soundcloud : true,
         effects: typeof vt?.effects === 'boolean' ? vt.effects : true,
       },
+      tabColors: {
+        karaoke:
+          typeof parsed.tabColors?.karaoke === 'string' &&
+          /^#[0-9a-fA-F]{6}$/.test(parsed.tabColors.karaoke)
+            ? parsed.tabColors.karaoke
+            : DEFAULT_IN_APP_GENERAL_SETTINGS.tabColors.karaoke,
+        youtube:
+          typeof parsed.tabColors?.youtube === 'string' &&
+          /^#[0-9a-fA-F]{6}$/.test(parsed.tabColors.youtube)
+            ? parsed.tabColors.youtube
+            : DEFAULT_IN_APP_GENERAL_SETTINGS.tabColors.youtube,
+        soundcloud:
+          typeof parsed.tabColors?.soundcloud === 'string' &&
+          /^#[0-9a-fA-F]{6}$/.test(parsed.tabColors.soundcloud)
+            ? parsed.tabColors.soundcloud
+            : DEFAULT_IN_APP_GENERAL_SETTINGS.tabColors.soundcloud,
+        effects:
+          typeof parsed.tabColors?.effects === 'string' &&
+          /^#[0-9a-fA-F]{6}$/.test(parsed.tabColors.effects)
+            ? parsed.tabColors.effects
+            : DEFAULT_IN_APP_GENERAL_SETTINGS.tabColors.effects,
+      },
       greetingText: typeof parsed.greetingText === 'string' ? parsed.greetingText : '',
       greetingTextColor:
         typeof parsed.greetingTextColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.greetingTextColor)
@@ -173,7 +202,7 @@ export function loadInAppGeneralSettings(): InAppGeneralSettings {
         typeof parsed.scoringEnabled === 'boolean' ? parsed.scoringEnabled : false,
       disallowPrioritize:
         typeof parsed.disallowPrioritize === 'boolean' ? parsed.disallowPrioritize : false,
-      showQrOnTv: typeof parsed.showQrOnTv === 'boolean' ? parsed.showQrOnTv : false,
+      showQrOnTv: typeof parsed.showQrOnTv === 'boolean' ? parsed.showQrOnTv : true,
       combinedSearch:
         typeof parsed.combinedSearch === 'boolean' ? parsed.combinedSearch : false,
       hddPath:
@@ -460,19 +489,18 @@ export function InAppSettingsOverlay({
 
   return (
     <div
-      className="absolute inset-0 z-40 flex items-center justify-center bg-black/80 p-2 backdrop-blur-sm"
-      onClick={onClose}
+      className="absolute inset-0 z-50 flex h-full w-full flex-col overflow-hidden bg-[#0B0E13]"
+      onClick={(e) => e.stopPropagation()}
     >
-      {/* Strictly locked single 16:9 settings frame */}
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="flex h-full max-h-[96%] w-full max-w-[96%] flex-col overflow-hidden rounded-xl bg-[#12151B] ring-1 ring-white/15 shadow-2xl"
-      >
-        <div className="grid min-h-0 flex-1 grid-cols-[175px_1fr] sm:grid-cols-[205px_1fr]">
+      {/* 16:9 TV-frame Settings overlay */}
+      <div className="flex h-full w-full flex-col overflow-hidden bg-[#12151B]">
+        <div className="grid min-h-0 flex-1 grid-cols-[160px_1fr] sm:grid-cols-[190px_1fr]">
           {/* Sidebar: 1. Exit Settings + 2..6 + direct actions from 7 & 8 (all left-aligned with icons) */}
-          <aside className="flex min-h-0 flex-col border-r border-white/10 bg-[#0D1015] p-2 gap-1.5 overflow-y-auto">
+          <aside className="flex min-h-0 flex-col border-r border-white/10 bg-[#0D1015] p-2.5 gap-1.5 overflow-y-auto">
             <button
               type="button"
+              data-kbox-settings-item="true"
+              data-ui-el="settingsItem"
               onClick={onClose}
               className="flex w-full items-center justify-start gap-2 rounded-lg bg-rose-500/20 px-2.5 py-2 text-left text-[11px] font-bold text-rose-200 ring-1 ring-rose-400/35 hover:bg-rose-500/30 transition whitespace-nowrap"
             >
@@ -488,6 +516,8 @@ export function InAppSettingsOverlay({
                 <button
                   key={id}
                   type="button"
+                  data-kbox-settings-item="true"
+              data-ui-el="settingsItem"
                   onClick={() => setSection(id)}
                   style={
                     active
@@ -515,6 +545,8 @@ export function InAppSettingsOverlay({
             {/* Moved out from 7. Cài đặt Android */}
             <button
               type="button"
+              data-kbox-settings-item="true"
+              data-ui-el="settingsItem"
               onClick={() =>
                 onNotify?.(
                   'Trên Android TV Box sẽ mở thẳng Cài đặt hệ thống (Settings).'
@@ -528,6 +560,8 @@ export function InAppSettingsOverlay({
 
             <button
               type="button"
+              data-kbox-settings-item="true"
+              data-ui-el="settingsItem"
               onClick={() => onStandby?.()}
               className="flex w-full items-center justify-start gap-2 rounded-lg bg-rose-500/15 px-2.5 py-2 text-left text-[11px] font-semibold text-rose-200 ring-1 ring-rose-400/30 hover:bg-rose-500/25 transition whitespace-nowrap"
             >
@@ -538,6 +572,8 @@ export function InAppSettingsOverlay({
             {/* Moved out from 8. Thoát ứng dụng */}
             <button
               type="button"
+              data-kbox-settings-item="true"
+              data-ui-el="settingsItem"
               onClick={() => {
                 onClose();
                 onExitToLauncher?.();
@@ -598,7 +634,7 @@ export function InAppSettingsOverlay({
                   </div>
                 </div>
 
-                {/* Quản lý tắt/mở 4 thư mục ngoài màn hình */}
+                {/* Quản lý tắt/mở & đổi màu 4 thư mục ngoài màn hình */}
                 <div className="py-2 space-y-1.5">
                   <div className="font-semibold text-white">{t.visibleFolders}</div>
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
@@ -611,30 +647,65 @@ export function InAppSettingsOverlay({
                       ] as const
                     ).map((folder) => {
                       const on = value.visibleTabs[folder.key];
+                      const folderColor =
+                        value.tabColors?.[folder.key] ??
+                        DEFAULT_IN_APP_GENERAL_SETTINGS.tabColors[folder.key];
                       return (
-                        <button
-                          key={folder.key}
-                          type="button"
-                          onClick={() =>
-                            update({
-                              visibleTabs: {
-                                ...value.visibleTabs,
-                                [folder.key]: !on,
-                              },
-                            })
-                          }
-                          style={on ? { backgroundColor: `${accentColor}30`, borderColor: accentColor } : undefined}
-                          className={`rounded-md border px-2 py-1 text-[10px] font-bold transition ${
-                            on
-                              ? 'text-white'
-                              : 'border-white/10 bg-black/40 text-slate-500 line-through'
-                          }`}
-                        >
-                          {folder.label}: {on ? t.on : t.off}
-                        </button>
+                        <div key={folder.key} className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              update({
+                                visibleTabs: {
+                                  ...value.visibleTabs,
+                                  [folder.key]: !on,
+                                },
+                              })
+                            }
+                            style={
+                              on
+                                ? {
+                                    backgroundColor: `${folderColor}30`,
+                                    borderColor: folderColor,
+                                  }
+                                : undefined
+                            }
+                            className={`flex-1 min-w-0 truncate rounded-md border px-2 py-1 text-[10px] font-bold transition ${
+                              on
+                                ? 'text-white'
+                                : 'border-white/10 bg-black/40 text-slate-500 line-through'
+                            }`}
+                          >
+                            {folder.label}: {on ? t.on : t.off}
+                          </button>
+                          <label
+                            title={`Đổi màu mục ${folder.label}`}
+                            className="relative h-6 w-6 shrink-0 cursor-pointer overflow-hidden rounded-md ring-1 ring-white/25"
+                            style={{ backgroundColor: folderColor }}
+                          >
+                            <input
+                              type="color"
+                              value={folderColor}
+                              onChange={(e) =>
+                                update({
+                                  tabColors: {
+                                    ...value.tabColors,
+                                    [folder.key]: e.target.value,
+                                  },
+                                })
+                              }
+                              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                            />
+                          </label>
+                        </div>
                       );
                     })}
                   </div>
+                </div>
+
+                {/* Màu & Viền toàn ứng dụng */}
+                <div className="py-2">
+                  <UiThemeCustomizerCard accentColor={accentColor} compact />
                 </div>
 
                 {/* Lời chào */}
@@ -651,7 +722,11 @@ export function InAppSettingsOverlay({
                     {/* 1. Đổi màu chữ & ô chọn màu */}
                     <div className="flex flex-col gap-1 rounded-lg bg-black/35 p-2 ring-1 ring-white/10">
                       <span className="text-[10px] font-semibold text-slate-300">
-                        1. Màu chữ
+                        {value.language === 'en'
+                          ? '1. Text Color'
+                          : value.language === 'zh'
+                          ? '1. 文字颜色'
+                          : '1. Màu chữ'}
                       </span>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <input
@@ -668,6 +743,7 @@ export function InAppSettingsOverlay({
                             <button
                               key={`fg-${hex}`}
                               type="button"
+                              data-theme-swatch="true"
                               onClick={() => update({ greetingTextColor: hex })}
                               style={{ backgroundColor: hex }}
                               className={`h-5 w-5 rounded ring-1 transition ${
@@ -686,7 +762,11 @@ export function InAppSettingsOverlay({
                     {/* 2. Viền ngoài chữ & ô chọn màu */}
                     <div className="flex flex-col gap-1 rounded-lg bg-black/35 p-2 ring-1 ring-white/10">
                       <span className="text-[10px] font-semibold text-slate-300">
-                        2. Viền ngoài chữ
+                        {value.language === 'en'
+                          ? '2. Text Outline'
+                          : value.language === 'zh'
+                          ? '2. 文字描边'
+                          : '2. Viền ngoài chữ'}
                       </span>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <input
@@ -703,6 +783,7 @@ export function InAppSettingsOverlay({
                             <button
                               key={`st-${hex}`}
                               type="button"
+                              data-theme-swatch="true"
                               onClick={() => update({ greetingStrokeColor: hex })}
                               style={{ backgroundColor: hex }}
                               className={`h-5 w-5 rounded ring-1 transition ${
@@ -1206,23 +1287,35 @@ export function InAppSettingsOverlay({
               </div>
             )}
 
-            {/* 6. HỖ TRỢ TỪ XA */}
+            {/* 6. HỖ TRỢ TỪ XA (chỉ hiện mã QR & thông tin kết nối, giữ nguyên tại mục này cho tới khi kết thúc để tự khởi động lại) */}
             {section === 'remote' && (
-              <div className="flex flex-col items-center justify-center gap-3 py-4 text-center">
-                <div className="rounded-xl bg-white p-3 shadow-lg">
-                  <QRCodeSVG value={remotePayload} size={138} />
+              <div className="flex h-full min-h-[340px] flex-col items-center justify-center gap-4 py-6 text-center">
+                <div className="rounded-xl bg-white p-3.5 shadow-xl">
+                  <QRCodeSVG value={remotePayload} size={184} />
                 </div>
-                <div className="max-w-md text-[11px] text-slate-300">
-                  {t.remoteSupportHint}
+                <div className="font-mono text-xs font-semibold text-slate-200">
+                  ID: {value.deviceId} · LAN: {lanIp} · PIN: {value.passcode}
                 </div>
                 <button
                   type="button"
                   onClick={handleGenerateQrAndRestart}
                   style={{ backgroundColor: accentColor }}
-                  className="inline-flex items-center gap-1.5 rounded-lg px-4 py-2 text-xs font-bold text-white hover:opacity-90"
+                  className="inline-flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-xs font-bold text-white hover:opacity-90"
                 >
                   <QrCode size={14} />
-                  <span>{remoteQrReady ? 'Đang khởi động lại...' : t.generateQrRestart}</span>
+                  <span>
+                    {remoteQrReady
+                      ? value.language === 'zh'
+                        ? '正在重启...'
+                        : value.language === 'en'
+                        ? 'Restarting...'
+                        : 'Đang khởi động lại...'
+                      : value.language === 'zh'
+                      ? '结束远程控制并重启'
+                      : value.language === 'en'
+                      ? 'End remote session & restart'
+                      : 'Kết thúc điều khiển & khởi động lại'}
+                  </span>
                 </button>
               </div>
             )}

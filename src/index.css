@@ -82,6 +82,20 @@
   animation: kbox-score-ticker-rev 10s linear infinite;
 }
 
+@keyframes kbox-eq-bounce {
+  0%, 100% {
+    transform: scaleY(0.28);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-kbox-eq {
+  transform-origin: bottom;
+  animation: kbox-eq-bounce 0.9s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
@@ -89,3 +103,32 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Opt-in global custom theme for buttons, icons, and Settings items */
+html[data-kbox-custom-theme="on"] button:not([data-theme-swatch="true"]):not([data-theme-ignore="true"]):not([data-kbox-settings-item="true"]) {
+  background-color: var(--kbox-btn-bg) !important;
+  color: var(--kbox-btn-fg) !important;
+  border-color: var(--kbox-btn-border-color) !important;
+  border-width: var(--kbox-btn-border-width) !important;
+  border-style: var(--kbox-btn-border-style) !important;
+  box-shadow: var(--kbox-btn-shadow) !important;
+}
+
+html[data-kbox-custom-theme="on"] [data-kbox-settings-item="true"],
+html[data-kbox-custom-theme="on"] [data-kbox-settings-card="true"] {
+  background-color: var(--kbox-settings-bg) !important;
+  color: var(--kbox-settings-fg) !important;
+  border-color: var(--kbox-settings-border-color) !important;
+  border-width: var(--kbox-settings-border-width) !important;
+  border-style: var(--kbox-settings-border-style) !important;
+  box-shadow: var(--kbox-settings-shadow) !important;
+}
+
+html[data-kbox-custom-theme="on"] svg.lucide {
+  color: var(--kbox-icon-color) !important;
+}
+
+html[data-kbox-custom-theme="on"] [data-theme-ignore="true"] svg.lucide {
+  color: inherit !important;
+}
+

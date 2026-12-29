@@ -179,9 +179,17 @@ export interface VisibleTabsConfig {
   effects: boolean;
 }
 
+export interface TabColorsConfig {
+  karaoke: string;
+  youtube: string;
+  soundcloud: string;
+  effects: string;
+}
+
 export interface InAppGeneralSettings {
   deviceId: string;
   visibleTabs: VisibleTabsConfig;
+  tabColors: TabColorsConfig;
   greetingText: string;
   greetingTextColor: string;
   greetingStrokeColor: string;

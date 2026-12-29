@@ -25,6 +25,7 @@ import type {
 import { exportLauncherIconPng, exportLeanbackBannerPng } from '../utils/exportAssets';
 import { LeanbackBanner, SquareAppIcon } from './AppIconPreview';
 import { IconGlyph } from './IconGlyph';
+import { UiThemeCustomizerCard } from './UiThemeCustomizerCard';
 
 interface IconEditorPanelProps {
   appIcon: AppIconConfig;
@@ -56,7 +57,7 @@ export function IconEditorPanel({
   onResetIcons,
   onNotify,
 }: IconEditorPanelProps) {
-  const [section, setSection] = useState<'app' | 'tiles'>('app');
+  const [section, setSection] = useState<'app' | 'tiles' | 'theme'>('app');
   const [selectedTileId, setSelectedTileId] = useState<string>(tiles[0]?.id ?? '');
   const [exporting, setExporting] = useState(false);
 
@@ -187,6 +188,20 @@ export function IconEditorPanel({
             }`}
           >
             Icon màn hình chính ({tiles.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSection('theme')}
+            style={
+              section === 'theme'
+                ? { backgroundColor: accentColor, color: '#FFFFFF' }
+                : undefined
+            }
+            className={`rounded-md px-3.5 py-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+              section === 'theme' ? '' : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            Màu &amp; Viền toàn ứng dụng
           </button>
         </div>
 
@@ -749,6 +764,7 @@ export function IconEditorPanel({
                       <button
                         key={hex}
                         type="button"
+                        data-theme-swatch="true"
                         onClick={() => updateSelectedTile({ bgColor: hex })}
                         style={{ backgroundColor: hex }}
                         className={`h-7 w-7 rounded-md ring-1 ${
@@ -780,6 +796,11 @@ export function IconEditorPanel({
             </div>
           )}
         </div>
+      )}
+
+      {/* GLOBAL COLOR & BORDER THEME */}
+      {section === 'theme' && (
+        <UiThemeCustomizerCard accentColor={accentColor} />
       )}
     </div>
   );

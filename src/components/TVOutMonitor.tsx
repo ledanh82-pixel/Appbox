@@ -2,6 +2,8 @@ import {
   ChevronLeft,
   ChevronRight,
   Image as ImageIcon,
+  Mic2,
+  Music2,
   Pause,
   Play,
   Square,
@@ -19,9 +21,15 @@ import type {
   KaraokeEffectItem,
   TvBannerItem,
 } from '../types';
+import { CleanSoundCloudStage } from './CleanSoundCloudStage';
 import { loadInAppGeneralSettings } from './InAppSettingsOverlay';
 import { KaraokeEffectOverlay } from './KaraokeEffectOverlay';
 import { ScoreStageOverlay } from './ScoreStageOverlay';
+import {
+  loadTvLogoConfig,
+  TV_LOGO_EVENT_NAME,
+  type TvLogoOverlayConfig,
+} from '../utils/tvLogoStore';
 
 interface TVOutMonitorProps {
   settings: DemoSettings;
@@ -57,6 +65,18 @@ export function TVOutMonitor({
   const [showGreetingRun, setShowGreetingRun] = useState(false);
   const [greetingCycle, setGreetingCycle] = useState(0);
   const [scorePopup, setScorePopup] = useState<number | null>(null);
+  const [logoConfig, setLogoConfig] = useState<TvLogoOverlayConfig>(() =>
+    loadTvLogoConfig()
+  );
+
+  useEffect(() => {
+    const syncLogo = (ev: Event) => {
+      const detail = (ev as CustomEvent<TvLogoOverlayConfig>).detail;
+      setLogoConfig(detail ?? loadTvLogoConfig());
+    };
+    window.addEventListener(TV_LOGO_EVENT_NAME, syncLogo);
+    return () => window.removeEventListener(TV_LOGO_EVENT_NAME, syncLogo);
+  }, []);
 
   useEffect(() => {
     const syncSettings = (ev: Event) => {
@@ -207,17 +227,19 @@ export function TVOutMonitor({
               )
             ) : currentSong.sourceType === 'YOUTUBE' ? (
               isPlaying ? (
-                <iframe
-                  key={`hdmi-yt-${currentSong.youtubeId}-${tvMuted ? 'm' : 'u'}`}
-                  title={`TV Out - ${currentSong.title}`}
-                  className="h-full w-full pointer-events-none"
-                  allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
-                  src={`https://www.youtube-nocookie.com/embed/${
-                    currentSong.youtubeId || 'Zzn9-ATB9aU'
-                  }?autoplay=1&mute=${
-                    tvMuted ? 1 : 0
-                  }&controls=0&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1`}
-                />
+                <div className="relative h-full w-full overflow-hidden bg-black">
+                  <iframe
+                    key={`hdmi-yt-${currentSong.youtubeId}-${tvMuted ? 'm' : 'u'}`}
+                    title={`TV Out - ${currentSong.title}`}
+                    className="pointer-events-none absolute left-1/2 top-1/2 h-[128%] w-[128%] -translate-x-1/2 -translate-y-1/2"
+                    allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
+                    src={`https://www.youtube-nocookie.com/embed/${
+                      currentSong.youtubeId || 'Zzn9-ATB9aU'
+                    }?autoplay=1&mute=${
+                      tvMuted ? 1 : 0
+                    }&controls=0&rel=0&modestbranding=1&cc_load_policy=0&iv_load_policy=3&fs=0&disablekb=1&playsinline=1`}
+                  />
+                </div>
               ) : (
                 <img
                   src={
@@ -228,30 +250,19 @@ export function TVOutMonitor({
                   alt={currentSong.title}
                   referrerPolicy="no-referrer"
                   onError={() => setThumbErr(true)}
-                  className="h-full w-full bg-black object-contain"
+                  className="h-full w-full bg-black object-cover"
                 />
               )
             ) : currentSong.sourceType === 'SOUNDCLOUD' ? (
-              <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden p-4 text-center">
-                {(currentSong.thumbnailUrl || activeWallpaper) && (
-                  <img
-                    src={currentSong.thumbnailUrl || activeWallpaper || undefined}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    className="absolute inset-0 h-full w-full object-cover opacity-45"
-                  />
-                )}
-                <div className="absolute inset-0 bg-black/55" />
-                <div className="relative flex flex-col items-center gap-1.5">
-                  <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-orange-400">
-                    SoundCloud
-                  </span>
-                  <div className="font-display text-sm sm:text-base font-bold text-white line-clamp-2">
-                    {currentSong.title}
-                  </div>
-                  <div className="text-[11px] text-slate-300">{currentSong.singer}</div>
-                </div>
-              </div>
+              <CleanSoundCloudStage
+                title={currentSong.title}
+                singer={currentSong.singer}
+                artworkUrl={currentSong.thumbnailUrl}
+                fallbackBackdropUrl={activeWallpaper ?? undefined}
+                accentColor={inAppSettings.tabColors?.soundcloud || '#F97316'}
+                isPlaying={isPlaying}
+                compact
+              />
             ) : currentSong.mediaUrl.trim() ? (
               <video
                 key={`hdmi-vid-${currentSong.mediaUrl}`}
@@ -260,7 +271,7 @@ export function TVOutMonitor({
                 muted={tvMuted}
                 loop
                 playsInline
-                className="h-full w-full bg-black object-contain"
+                className="h-full w-full bg-black object-cover"
               />
             ) : (
               <div className="relative flex h-full w-full flex-col items-center justify-center overflow-hidden p-4 text-center">
@@ -306,26 +317,133 @@ export function TVOutMonitor({
               </div>
             )}
 
-            {/* TV QR code for phone song selection (top-left corner, always ON TOP of greeting marquee) */}
-            {inAppSettings.showQrOnTv && (
-              <div className="pointer-events-none absolute top-2.5 left-2.5 z-20 flex flex-col items-center gap-0.5 rounded-md bg-white p-1 shadow-xl ring-1 ring-black/10">
-                <QRCodeSVG
-                  value={`${
-                    typeof window !== 'undefined' ? window.location.origin : ''
-                  }/?room=${inAppSettings.deviceId}${
-                    inAppSettings.requirePasscode
-                      ? `&code=${inAppSettings.passcode}`
-                      : ''
-                  }`}
-                  size={39}
-                />
-                {inAppSettings.requirePasscode && (
-                  <div className="font-mono text-[7px] font-bold leading-none text-slate-900">
-                    {inAppSettings.passcode}
+            {/* Top-most TV overlay stack: Logo layer (4-corner configurable, resizable) + 10%-smaller QR & Pause badge */}
+            {(() => {
+              const showAnyLogo =
+                logoConfig.enabled &&
+                (logoConfig.showSoftwareBadge ||
+                  (logoConfig.showSourceBadge && Boolean(currentSong)));
+              const originClass =
+                logoConfig.corner === 'top-right'
+                  ? 'origin-top-right'
+                  : logoConfig.corner === 'bottom-left'
+                  ? 'origin-bottom-left'
+                  : logoConfig.corner === 'bottom-right'
+                  ? 'origin-bottom-right'
+                  : 'origin-top-left';
+              const cornerPosClass =
+                logoConfig.corner === 'top-right'
+                  ? 'top-2.5 right-2.5'
+                  : logoConfig.corner === 'bottom-left'
+                  ? 'bottom-2.5 left-2.5'
+                  : 'bottom-2.5 right-2.5';
+
+              const logoRow = showAnyLogo ? (
+                <div
+                  className={`flex items-center gap-1.5 ${originClass}`}
+                  style={{
+                    transform: `scale(${logoConfig.scale})`,
+                    marginBottom:
+                      logoConfig.corner === 'top-left' && logoConfig.scale > 1
+                        ? `${Math.round((logoConfig.scale - 1) * 22)}px`
+                        : undefined,
+                  }}
+                >
+                  {logoConfig.showSoftwareBadge &&
+                    (logoConfig.customLogoDataUrl ? (
+                      <div className="flex items-center rounded-md bg-black/75 px-1.5 py-1 shadow-lg ring-1 ring-white/20 backdrop-blur-sm">
+                        <img
+                          src={logoConfig.customLogoDataUrl}
+                          alt={logoConfig.softwareLabel || 'KBOX'}
+                          className="h-4 w-auto max-w-[84px] object-contain"
+                        />
+                      </div>
+                    ) : (
+                      <div className="flex items-center gap-1 rounded-md bg-black/82 px-2 py-0.5 shadow-lg ring-1 ring-white/20 backdrop-blur-sm">
+                        <Mic2 size={11} className="shrink-0 text-amber-400" strokeWidth={2.4} />
+                        <span className="font-display text-[9px] sm:text-[10px] font-extrabold tracking-wider text-white leading-none">
+                          {logoConfig.softwareLabel || 'KBOX'}
+                        </span>
+                      </div>
+                    ))}
+                  {logoConfig.showSourceBadge && currentSong?.sourceType === 'YOUTUBE' && (
+                    <div className="flex items-center gap-1 rounded-md bg-[#DC2626] px-1.5 py-0.5 shadow-lg ring-1 ring-white/20">
+                      <Play size={9} className="shrink-0 fill-white text-white" />
+                      <span className="font-display text-[9px] sm:text-[10px] font-extrabold tracking-tight text-white leading-none">
+                        YouTube
+                      </span>
+                    </div>
+                  )}
+                  {logoConfig.showSourceBadge && currentSong?.sourceType === 'SOUNDCLOUD' && (
+                    <div className="flex items-center gap-1 rounded-md bg-[#EA580C] px-1.5 py-0.5 shadow-lg ring-1 ring-white/20">
+                      <Music2 size={10} className="shrink-0 text-white" />
+                      <span className="font-display text-[9px] sm:text-[10px] font-extrabold tracking-tight text-white leading-none">
+                        SoundCloud
+                      </span>
+                    </div>
+                  )}
+                  {logoConfig.showSourceBadge && currentSong?.sourceType === 'SERVER' && (
+                    <div className="flex items-center gap-1 rounded-md bg-[#059669] px-1.5 py-0.5 shadow-lg ring-1 ring-white/20">
+                      <Mic2 size={10} className="shrink-0 text-white" />
+                      <span className="font-display text-[9px] sm:text-[10px] font-extrabold tracking-tight text-white leading-none">
+                        Karaoke
+                      </span>
+                    </div>
+                  )}
+                </div>
+              ) : null;
+
+              const qrPauseRow =
+                inAppSettings.showQrOnTv || (currentSong && !isPlaying) ? (
+                  <div className="flex items-start gap-2">
+                    {inAppSettings.showQrOnTv && (
+                      <div className="flex flex-col items-center gap-0.5 rounded-lg bg-white p-1 shadow-xl ring-1 ring-black/15">
+                        <QRCodeSVG
+                          value={`${
+                            typeof window !== 'undefined' ? window.location.origin : ''
+                          }/?room=${inAppSettings.deviceId}${
+                            inAppSettings.requirePasscode
+                              ? `&code=${inAppSettings.passcode}`
+                              : ''
+                          }`}
+                          size={48}
+                        />
+                        {inAppSettings.requirePasscode && (
+                          <div className="font-mono text-[8px] font-bold leading-none text-slate-900">
+                            {inAppSettings.passcode}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    {currentSong && !isPlaying && (
+                      <div className="flex items-center gap-1.5 rounded-lg bg-black/82 px-2.5 py-2 shadow-xl ring-1 ring-amber-400/55 backdrop-blur-sm">
+                        <Pause size={16} className="shrink-0 text-amber-300" strokeWidth={2.75} />
+                        <span className="whitespace-nowrap font-display text-xs sm:text-sm font-extrabold tracking-wide text-amber-300">
+                          {inAppSettings.language === 'en'
+                            ? 'PAUSED'
+                            : inAppSettings.language === 'zh'
+                            ? '已暂停'
+                            : 'TẠM DỪNG'}
+                        </span>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            )}
+                ) : null;
+
+              return (
+                <>
+                  <div className="pointer-events-none absolute top-2.5 left-2.5 z-30 flex flex-col items-start gap-1.5">
+                    {logoConfig.corner === 'top-left' && logoRow}
+                    {qrPauseRow}
+                  </div>
+                  {logoConfig.corner !== 'top-left' && logoRow && (
+                    <div className={`pointer-events-none absolute ${cornerPosClass} z-30`}>
+                      {logoRow}
+                    </div>
+                  )}
+                </>
+              );
+            })()}
 
             {/* Dynamic animated scoring stage overlay on TV Out */}
             {scorePopup !== null && (

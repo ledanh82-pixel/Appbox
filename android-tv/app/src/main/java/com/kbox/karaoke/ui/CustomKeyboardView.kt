@@ -77,7 +77,7 @@ class CustomKeyboardView @JvmOverloads constructor(
 
     init {
         orientation = VERTICAL
-        setPadding((8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt(), (8 * dp).toInt())
+        setPadding((6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt(), (6 * dp).toInt())
         isClickable = true
         isFocusable = false
         applyThemeBackground()
@@ -106,16 +106,11 @@ class CustomKeyboardView @JvmOverloads constructor(
     }
 
     private fun applyThemeBackground() {
-        val bgColor = if (isGboardTheme) "#171B22" else "#0E1116"
+        val bgColor = if (isGboardTheme) "#F0141820" else "#F00C0F14"
         background = GradientDrawable().apply {
             setColor(Color.parseColor(bgColor))
-            cornerRadii = floatArrayOf(
-                14 * dp, 14 * dp,
-                14 * dp, 14 * dp,
-                0f, 0f,
-                0f, 0f
-            )
-            setStroke((1 * dp).toInt(), Color.parseColor("#2AFFFFFF"))
+            cornerRadius = 12 * dp
+            setStroke((1 * dp).toInt(), Color.parseColor("#33FFFFFF"))
         }
     }
 
@@ -140,15 +135,16 @@ class CustomKeyboardView @JvmOverloads constructor(
         weight: Float = 1f,
         special: Boolean = false,
         accent: Boolean = false,
-        textSp: Float = 13f,
-        heightDp: Int = 40,
+        textSp: Float = 15.5f,
+        heightDp: Int = 34,
         onClick: () -> Unit
     ): Button {
         return Button(context).apply {
             text = label
             isAllCaps = false
             textSize = textSp
-            typeface = if (special || accent) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+            includeFontPadding = false
+            typeface = Typeface.DEFAULT_BOLD
             setTextColor(Color.parseColor(if (accent) "#FFFFFF" else "#F8FAFC"))
             background = makeKeyDrawable(special, accent)
             minWidth = 0
@@ -158,7 +154,7 @@ class CustomKeyboardView @JvmOverloads constructor(
             setPadding((2 * dp).toInt(), 0, (2 * dp).toInt(), 0)
             isFocusable = true
             layoutParams = LayoutParams(0, (heightDp * dp).toInt(), weight).apply {
-                setMargins((2.5f * dp).toInt(), (2.5f * dp).toInt(), (2.5f * dp).toInt(), (2.5f * dp).toInt())
+                setMargins((1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt(), (1.5f * dp).toInt())
             }
             setOnClickListener { onClick() }
         }
@@ -200,7 +196,7 @@ class CustomKeyboardView @JvmOverloads constructor(
         }
         if (includeBackspace) {
             row.addView(
-                createKeyButton("⌫", weight = 1.4f, special = true, textSp = 15f) {
+                createKeyButton("⌫", weight = 1.4f, special = true, textSp = 17f) {
                     listener?.onBackspace()
                 }
             )
@@ -266,12 +262,13 @@ class CustomKeyboardView @JvmOverloads constructor(
         for (item in items) {
             val tv = TextView(context).apply {
                 text = item
-                textSize = 13f
+                textSize = 15f
+                typeface = Typeface.DEFAULT_BOLD
                 setTextColor(Color.parseColor("#F8FAFC"))
                 background = makeKeyDrawable(special = true)
                 gravity = Gravity.CENTER
-                setPadding((12 * dp).toInt(), (4 * dp).toInt(), (12 * dp).toInt(), (4 * dp).toInt())
-                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, (28 * dp).toInt()).apply {
+                setPadding((12 * dp).toInt(), (3 * dp).toInt(), (12 * dp).toInt(), (3 * dp).toInt())
+                layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, (30 * dp).toInt()).apply {
                     marginEnd = (5 * dp).toInt()
                 }
                 setOnClickListener { listener?.onInsertText(item) }
@@ -349,6 +346,24 @@ class CustomKeyboardView @JvmOverloads constructor(
             }
         }
         scriptRow.addView(clearBtn)
+
+        val backspaceBtn = Button(context).apply {
+            text = "⌫"
+            isAllCaps = false
+            textSize = 13f
+            setTextColor(Color.parseColor("#F8FAFC"))
+            background = makeKeyDrawable(special = true)
+            minWidth = 0
+            minimumWidth = 0
+            minHeight = 0
+            minimumHeight = 0
+            setPadding((9 * dp).toInt(), 0, (9 * dp).toInt(), 0)
+            layoutParams = LayoutParams(LayoutParams.WRAP_CONTENT, (28 * dp).toInt()).apply {
+                marginStart = (4 * dp).toInt()
+            }
+            setOnClickListener { listener?.onBackspace() }
+        }
+        scriptRow.addView(backspaceBtn)
 
         val candidatesToShow = if (candidateList.isNotEmpty()) {
             candidateList
@@ -490,30 +505,30 @@ class CustomKeyboardView @JvmOverloads constructor(
         }
 
         row.addView(
-            createKeyButton(if (isSymbolMode) "ABC" else "?123", weight = 1.25f, special = true, textSp = 12f, heightDp = 42) {
+            createKeyButton(if (isSymbolMode) "ABC" else "?123", weight = 1.25f, special = true, textSp = 12.5f, heightDp = 36) {
                 isSymbolMode = !isSymbolMode
                 rebuildKeyboard()
             }
         )
 
-        val globeBtn = createKeyButton("🌐 ${currentLang.shortCode}", weight = 1.15f, special = true, textSp = 12f, heightDp = 42) {}
+        val globeBtn = createKeyButton("🌐 ${currentLang.shortCode}", weight = 1.2f, special = true, textSp = 12.5f, heightDp = 36) {}
         globeBtn.setOnClickListener { anchor -> showLanguageMenu(anchor) }
         row.addView(globeBtn)
 
         row.addView(
-            createKeyButton(currentLang.label, weight = 3.8f, special = false, textSp = 12f, heightDp = 42) {
+            createKeyButton(currentLang.label, weight = 3.7f, special = false, textSp = 13f, heightDp = 36) {
                 listener?.onInsertText(" ")
             }
         )
 
         row.addView(
-            createKeyButton("⌫", weight = 1.1f, special = true, textSp = 15f, heightDp = 42) {
-                listener?.onBackspace()
+            createKeyButton(".", weight = 0.85f, special = true, textSp = 17f, heightDp = 36) {
+                listener?.onInsertText(".")
             }
         )
 
         row.addView(
-            createKeyButton("→", weight = 1.35f, accent = true, textSp = 18f, heightDp = 42) {
+            createKeyButton("→", weight = 1.25f, accent = true, textSp = 18f, heightDp = 36) {
                 listener?.onSubmit()
             }
         )

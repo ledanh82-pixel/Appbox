@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.Bundle
 import android.view.Display
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import com.kbox.karaoke.R
@@ -29,7 +30,21 @@ class TvOutputPresentation(
         private set
     lateinit var qrCard: LinearLayout
         private set
+    lateinit var qrBitmap: ImageView
+        private set
     lateinit var qrCode: TextView
+        private set
+    lateinit var pausedBadge: LinearLayout
+        private set
+    lateinit var pausedLabel: TextView
+        private set
+    lateinit var logoRow: LinearLayout
+        private set
+    lateinit var sourceLogoBadge: LinearLayout
+        private set
+    lateinit var sourceLogoIcon: ImageView
+        private set
+    lateinit var sourceLogoLabel: TextView
         private set
     lateinit var scoreOverlay: FrameLayout
         private set
@@ -49,7 +64,14 @@ class TvOutputPresentation(
         greetingBar = findViewById(R.id.tvOutGreetingBar)
         greetingMarquee = findViewById(R.id.tvOutGreetingMarquee)
         qrCard = findViewById(R.id.tvOutQrCard)
+        qrBitmap = findViewById(R.id.ivOutQrBitmap)
         qrCode = findViewById(R.id.tvOutQrCode)
+        pausedBadge = findViewById(R.id.tvOutPausedBadge)
+        pausedLabel = findViewById(R.id.tvOutPausedLabel)
+        logoRow = findViewById(R.id.tvOutLogoRow)
+        sourceLogoBadge = findViewById(R.id.tvOutSourceLogoBadge)
+        sourceLogoIcon = findViewById(R.id.ivOutSourceLogoIcon)
+        sourceLogoLabel = findViewById(R.id.tvOutSourceLogoLabel)
         scoreOverlay = findViewById(R.id.tvOutScoreOverlay)
         scoreValue = findViewById(R.id.tvOutScoreValue)
         scoreVerdict = findViewById(R.id.tvOutScoreVerdict)

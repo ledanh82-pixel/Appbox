@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ActivityInfo
+import android.content.res.ColorStateList
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
@@ -40,6 +41,7 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.ProgressBar
@@ -49,6 +51,7 @@ import android.widget.Toast
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
 import androidx.appcompat.widget.SwitchCompat
+import androidx.core.widget.TextViewCompat
 import androidx.media3.ui.PlayerView
 import androidx.recyclerview.widget.GridLayoutManager
 import androidx.recyclerview.widget.LinearLayoutManager
@@ -59,6 +62,7 @@ import com.kbox.karaoke.data.AppUpdateInfo
 import com.kbox.karaoke.data.AppUpdateManager
 import com.kbox.karaoke.data.EffectType
 import com.kbox.karaoke.data.KaraokeSong
+import com.kbox.karaoke.data.SmartSearchHelper
 import com.kbox.karaoke.data.SourceType
 import com.kbox.karaoke.data.StreamResolverClient
 import com.kbox.karaoke.data.ThumbnailLoader
@@ -102,6 +106,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var fullscreenHost: FrameLayout
     private lateinit var homeLayout: LinearLayout
     private lateinit var etSearch: EditText
+    private lateinit var llSearchSuggestionsScroll: HorizontalScrollView
+    private lateinit var llSearchSuggestionsList: LinearLayout
     private lateinit var seekBar: SeekBar
     private lateinit var tvElapsed: TextView
     private lateinit var tvDuration: TextView
@@ -122,17 +128,34 @@ class MainActivity : AppCompatActivity() {
     private lateinit var btnTabSoundCloud: Button
     private lateinit var btnTabEffects: Button
     private lateinit var btnTabCustomFolder: Button
+    private lateinit var scCoverContainer: FrameLayout
+    private lateinit var ivScBg: ImageView
+    private lateinit var ivScArt: ImageView
+    private lateinit var tvScTitle: TextView
+    private lateinit var tvScArtist: TextView
     private lateinit var greetingMarqueeBar: FrameLayout
     private lateinit var tvGreetingMarquee: OutlinedTextView
     private var isSettingsDialogOpen: Boolean = false
     private lateinit var tvQrCard: LinearLayout
+    private lateinit var ivQrBitmap: ImageView
     private lateinit var tvQrRoomCode: TextView
+    private lateinit var tvPausedBadge: LinearLayout
+    private lateinit var tvPausedLabel: TextView
+    private lateinit var tvLogoRow: LinearLayout
+    private lateinit var tvSourceLogoBadge: LinearLayout
+    private lateinit var ivSourceLogoIcon: ImageView
+    private lateinit var tvSourceLogoLabel: TextView
     private lateinit var scoreOverlay: FrameLayout
     private lateinit var tvScoreValue: TextView
     private lateinit var tvScoreVerdict: TextView
     private lateinit var tvScoreTickerTop: TextView
     private lateinit var tvScoreTickerBottom: TextView
     private lateinit var standbyOverlay: FrameLayout
+    private lateinit var bootSplashOverlay: FrameLayout
+    private lateinit var pbBootSplash: ProgressBar
+    private lateinit var tvBootSplashStatus: TextView
+    private lateinit var tvSplashVersion: TextView
+    private lateinit var tvSplashUpdate: TextView
     private var displayManager: DisplayManager? = null
     private var tvPresentation: TvOutputPresentation? = null
     private val displayListener = object : DisplayManager.DisplayListener {
@@ -360,6 +383,8 @@ class MainActivity : AppCompatActivity() {
         fullscreenHost = findViewById(R.id.fullscreenPlayerHost)
         homeLayout = findViewById(R.id.homeLayout)
         etSearch = findViewById(R.id.etSearch)
+        llSearchSuggestionsScroll = findViewById(R.id.llSearchSuggestionsScroll)
+        llSearchSuggestionsList = findViewById(R.id.llSearchSuggestionsList)
         seekBar = findViewById(R.id.seekBar)
         tvElapsed = findViewById(R.id.tvElapsed)
         tvDuration = findViewById(R.id.tvDuration)
@@ -380,16 +405,33 @@ class MainActivity : AppCompatActivity() {
         btnTabSoundCloud = findViewById(R.id.btnTabSoundCloud)
         btnTabEffects = findViewById(R.id.btnTabEffects)
         btnTabCustomFolder = findViewById(R.id.btnTabCustomFolder)
+        scCoverContainer = findViewById(R.id.scCoverContainer)
+        ivScBg = findViewById(R.id.ivScBg)
+        ivScArt = findViewById(R.id.ivScArt)
+        tvScTitle = findViewById(R.id.tvScTitle)
+        tvScArtist = findViewById(R.id.tvScArtist)
         greetingMarqueeBar = findViewById(R.id.greetingMarqueeBar)
         tvGreetingMarquee = findViewById(R.id.tvGreetingMarquee)
         tvQrCard = findViewById(R.id.tvQrCard)
+        ivQrBitmap = findViewById(R.id.ivQrBitmap)
         tvQrRoomCode = findViewById(R.id.tvQrRoomCode)
+        tvPausedBadge = findViewById(R.id.tvPausedBadge)
+        tvPausedLabel = findViewById(R.id.tvPausedLabel)
+        tvLogoRow = findViewById(R.id.tvLogoRow)
+        tvSourceLogoBadge = findViewById(R.id.tvSourceLogoBadge)
+        ivSourceLogoIcon = findViewById(R.id.ivSourceLogoIcon)
+        tvSourceLogoLabel = findViewById(R.id.tvSourceLogoLabel)
         scoreOverlay = findViewById(R.id.scoreOverlay)
         tvScoreValue = findViewById(R.id.tvScoreValue)
         tvScoreVerdict = findViewById(R.id.tvScoreVerdict)
         tvScoreTickerTop = findViewById(R.id.tvScoreTickerTop)
         tvScoreTickerBottom = findViewById(R.id.tvScoreTickerBottom)
         standbyOverlay = findViewById(R.id.standbyOverlay)
+        bootSplashOverlay = findViewById(R.id.bootSplashOverlay)
+        pbBootSplash = findViewById(R.id.pbBootSplash)
+        tvBootSplashStatus = findViewById(R.id.tvBootSplashStatus)
+        tvSplashVersion = findViewById(R.id.tvSplashVersion)
+        tvSplashUpdate = findViewById(R.id.tvSplashUpdate)
         rvCatalog = findViewById(R.id.rvCatalog)
         rvQueue = findViewById(R.id.rvQueue)
         customKeyboard = findViewById(R.id.customKeyboard)
@@ -416,12 +458,43 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         hideKeyboard()
         mainHandler.post(progressRunnable)
-        scheduleAutoFullscreen()
+        startTimedBootSplash()
         triggerYoutubeSearch("", immediate = true)
         triggerSoundCloudSearch("", immediate = true)
-        if (AppUpdateManager.isAutoCheckEnabled(this)) {
-            checkForAppUpdateSilently()
+        checkForAppUpdateSilently()
+    }
+
+    private fun startTimedBootSplash() {
+        val prefs = getPosterPrefs()
+        val delaySec = prefs.getInt("boot_delay_sec", 4).coerceIn(2, 60)
+        val totalMs = delaySec * 1000L
+        tvSplashVersion.text = "Phiên bản: KBOX ${BuildConfig.VERSION_NAME}"
+        tvSplashUpdate.visibility = View.GONE
+        bootSplashOverlay.visibility = View.VISIBLE
+        pbBootSplash.progress = 0
+
+        val startAt = System.currentTimeMillis()
+        val tickRunnable = object : Runnable {
+            override fun run() {
+                val elapsed = System.currentTimeMillis() - startAt
+                val pct = ((elapsed * 100L) / totalMs).toInt().coerceIn(0, 100)
+                val remSec = (((totalMs - elapsed) + 999L) / 1000L).coerceAtLeast(0L)
+                pbBootSplash.progress = pct
+                tvBootSplashStatus.text = if (remSec > 0) {
+                    "Đang khởi động ứng dụng... (${remSec}s)"
+                } else {
+                    "Sẵn sàng!"
+                }
+                if (elapsed < totalMs) {
+                    mainHandler.postDelayed(this, 100L)
+                } else {
+                    bootSplashOverlay.visibility = View.GONE
+                    applyMainUiFromSettings()
+                    resetAutoFullscreen()
+                }
+            }
         }
+        mainHandler.post(tickRunnable)
     }
 
     private fun getPosterPrefs() = getSharedPreferences("kbox_player_prefs", Context.MODE_PRIVATE)
@@ -564,19 +637,25 @@ class MainActivity : AppCompatActivity() {
             else -> "Bài phát tiếp theo (${queueSongs.size})"
         }
 
-        // TV QR / Passcode card (when HDMI Presentation active, show strictly on HDMI TV)
-        val showQr = prefs.getBoolean("show_qr_on_tv", false)
+        // TV QR / Passcode card (real ZXing scannable QR; defaults ON so QR appears right after install)
+        val showQr = prefs.getBoolean("show_qr_on_tv", true)
         val reqPass = prefs.getBoolean("require_passcode", false)
         val pres = tvPresentation?.takeIf { it.isShowing }
         if (showQr || reqPass) {
             val code = getOrCreatePasscode()
-            val mac = getOrCreateMacDeviceId().takeLast(5).replace(":", "")
-            val text = if (reqPass) "PIN: $code · $mac" else "ID: $mac"
+            val mac = getOrCreateMacDeviceId()
+            val shortMac = mac.takeLast(5).replace(":", "")
+            val lanIp = getLocalLanIp()
+            val qrPayload = "http://$lanIp:3000/?room=$mac${if (reqPass) "&code=$code" else ""}"
+            val qrBmp = QrCodeGenerator.generateBitmap(qrPayload, 220)
+            val text = if (reqPass) "PIN: $code · $shortMac" else "ID: $shortMac"
             if (pres != null) {
                 tvQrCard.visibility = View.GONE
+                if (qrBmp != null) pres.qrBitmap.setImageBitmap(qrBmp)
                 pres.qrCode.text = text
                 pres.qrCard.visibility = View.VISIBLE
             } else {
+                if (qrBmp != null) ivQrBitmap.setImageBitmap(qrBmp)
                 tvQrRoomCode.text = text
                 tvQrCard.visibility = View.VISIBLE
             }
@@ -601,6 +680,7 @@ class MainActivity : AppCompatActivity() {
     private fun getTvVideoViews(): List<View> = listOf(
         playerView,
         youtubeWebView,
+        scCoverContainer,
         idlePosterContainer,
         tvPlayerMessage,
         effectOverlay
@@ -694,6 +774,59 @@ class MainActivity : AppCompatActivity() {
         }
         val iconRes = if (playing) R.drawable.ic_pause else R.drawable.ic_play
         btnPlayPause.setCompoundDrawablesWithIntrinsicBounds(0, iconRes, 0, 0)
+        val showPaused = currentSong != null && !playing
+        val pausedText = when (lang) {
+            "en" -> "PAUSED"
+            "zh" -> "已暂停"
+            else -> "TẠM DỪNG"
+        }
+        tvPausedLabel.text = pausedText
+        val pres = tvPresentation?.takeIf { it.isShowing }
+        pres?.pausedLabel?.text = pausedText
+        if (pres != null) {
+            tvPausedBadge.visibility = View.GONE
+            pres.pausedBadge.visibility = if (showPaused) View.VISIBLE else View.GONE
+        } else {
+            tvPausedBadge.visibility = if (showPaused) View.VISIBLE else View.GONE
+        }
+        updateTvLogoLayer()
+    }
+
+    private fun updateTvLogoLayer() {
+        val pres = tvPresentation?.takeIf { it.isShowing }
+        val song = currentSong
+        val (badgeColor, iconRes, labelText) = when (song?.sourceType) {
+            SourceType.YOUTUBE -> Triple("#DC2626", R.drawable.ic_play, "YouTube")
+            SourceType.SOUNDCLOUD -> Triple("#EA580C", R.drawable.ic_music, "SoundCloud")
+            SourceType.SERVER -> Triple("#059669", R.drawable.ic_mic, "Karaoke")
+            else -> Triple("#000000", 0, "")
+        }
+
+        fun applyBadge(badge: LinearLayout, icon: ImageView, label: TextView) {
+            if (song == null || labelText.isEmpty()) {
+                badge.visibility = View.GONE
+            } else {
+                val bg = android.graphics.drawable.GradientDrawable().apply {
+                    shape = android.graphics.drawable.GradientDrawable.RECTANGLE
+                    cornerRadius = 6f * resources.displayMetrics.density
+                    setColor(Color.parseColor(badgeColor))
+                    setStroke((1f * resources.displayMetrics.density).toInt().coerceAtLeast(1), 0x33FFFFFF)
+                }
+                badge.background = bg
+                icon.setImageResource(iconRes)
+                label.text = labelText
+                badge.visibility = View.VISIBLE
+            }
+        }
+
+        if (pres != null) {
+            tvLogoRow.visibility = View.GONE
+            pres.logoRow.visibility = View.VISIBLE
+            applyBadge(pres.sourceLogoBadge, pres.sourceLogoIcon, pres.sourceLogoLabel)
+        } else {
+            tvLogoRow.visibility = View.VISIBLE
+            applyBadge(tvSourceLogoBadge, ivSourceLogoIcon, tvSourceLogoLabel)
+        }
     }
 
     private fun setVocalUi(vocalOn: Boolean) {
@@ -711,6 +844,7 @@ class MainActivity : AppCompatActivity() {
         playerView.visibility = View.GONE
         tvPlayerMessage.visibility = View.GONE
         youtubeWebView.visibility = View.GONE
+        scCoverContainer.visibility = View.GONE
         updateIdlePosterImage()
         idlePosterContainer.visibility = View.VISIBLE
         tvElapsed.text = "00:00"
@@ -781,6 +915,21 @@ class MainActivity : AppCompatActivity() {
             override fun shouldOverrideUrlLoading(view: WebView?, url: String?): Boolean {
                 return true
             }
+
+            override fun onPageFinished(view: WebView?, url: String?) {
+                super.onPageFinished(view, url)
+                val cleanJs = """
+                    (function() {
+                      var id = 'kbox-clean-yt-style';
+                      if (document.getElementById(id)) return;
+                      var s = document.createElement('style');
+                      s.id = id;
+                      s.textContent = '.ytp-watermark,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-share-button,.ytp-watch-later-button,.ytp-youtube-button,.ytp-title-link,.ytp-pause-overlay,.ytp-endscreen-content,.ytp-ce-element,.ytp-copylink-button,.ytp-cards-button,.ytp-button[aria-label*="Share"],.ytp-button[aria-label*="Copy"],.ytp-button[aria-label*="Watch later"],a[href*="youtube.com"],a[href*="youtu.be"]{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}';
+                      (document.head || document.documentElement).appendChild(s);
+                    })();
+                """.trimIndent()
+                view?.evaluateJavascript(cleanJs, null)
+            }
         }
     }
 
@@ -806,11 +955,12 @@ class MainActivity : AppCompatActivity() {
                 }
                 #player {
                   position: fixed;
-                  top: 0;
-                  left: 0;
-                  width: 100vw;
-                  height: 100vh;
+                  top: -18vh;
+                  left: -18vw;
+                  width: 136vw;
+                  height: 136vh;
                   border: 0;
+                  pointer-events: none;
                 }
               </style>
             </head>
@@ -912,6 +1062,8 @@ class MainActivity : AppCompatActivity() {
         idlePosterContainer.visibility = View.GONE
         playerView.visibility = View.GONE
         tvPlayerMessage.visibility = View.GONE
+        youtubeWebView.scaleX = 1f
+        youtubeWebView.scaleY = 1f
         youtubeWebView.visibility = View.VISIBLE
         setPlayPauseUi(true)
         setVocalUi(false)
@@ -938,6 +1090,8 @@ class MainActivity : AppCompatActivity() {
         val vqParam = if (quality.equals("720p", ignoreCase = true)) "hd720" else "hd1080"
         val url = "https://www.youtube-nocookie.com/embed/$safeId" +
             "?autoplay=1&controls=0&rel=0&playsinline=1&fs=0&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&modestbranding=1&vq=$vqParam&origin=$appOrigin&widget_referrer=$appOrigin"
+        youtubeWebView.scaleX = 1.36f
+        youtubeWebView.scaleY = 1.36f
         youtubeWebView.loadUrl(url, headers)
     }
 
@@ -946,8 +1100,11 @@ class MainActivity : AppCompatActivity() {
         isYoutubeMode = false
         isYoutubePlaying = false
         activeYoutubeId = ""
+        youtubeWebView.scaleX = 1f
+        youtubeWebView.scaleY = 1f
         tvPlayerMessage.visibility = View.GONE
         youtubeWebView.visibility = View.GONE
+        scCoverContainer.visibility = View.GONE
         youtubeWebView.loadUrl("about:blank")
     }
 
@@ -1112,8 +1269,107 @@ class MainActivity : AppCompatActivity() {
         customKeyboard.visibility = View.VISIBLE
     }
 
+    private fun getActiveSearchLang(): String {
+        val kbCode = if (::customKeyboard.isInitialized) customKeyboard.getCurrentLanguage().code else "vi"
+        val appLang = getPosterPrefs().getString("app_language", "vi").orEmpty().ifBlank { "vi" }
+        return if (kbCode == "handwrite") appLang else kbCode
+    }
+
+    private fun hideSearchSuggestions() {
+        if (::llSearchSuggestionsScroll.isInitialized) {
+            llSearchSuggestionsScroll.visibility = View.GONE
+        }
+    }
+
+    private fun updateSearchSuggestions(rawQuery: String) {
+        if (!::llSearchSuggestionsScroll.isInitialized || !::llSearchSuggestionsList.isInitialized) return
+        if (activeTab == ActiveTab.EFFECTS || isSoundCloudUrl(rawQuery)) {
+            hideSearchSuggestions()
+            return
+        }
+        val lang = getActiveSearchLang()
+        val combinedSearch = getPosterPrefs().getBoolean("combined_search", false)
+        val pool = if (combinedSearch) {
+            serverSongs + youtubeResults + soundCloudLiveResults + soundCloudSongs
+        } else {
+            when (activeTab) {
+                ActiveTab.KARAOKE -> serverSongs
+                ActiveTab.YOUTUBE -> youtubeResults + defaultYoutubeSongs
+                ActiveTab.SOUNDCLOUD -> soundCloudLiveResults + soundCloudSongs
+                ActiveTab.EFFECTS -> emptyList()
+            }
+        }
+        val items = SmartSearchHelper.buildSuggestions(
+            songs = pool,
+            rawQuery = rawQuery,
+            lang = lang,
+            stripKaraokePrefixOnSelect = activeTab == ActiveTab.SOUNDCLOUD,
+            maxItems = 6
+        )
+        if (items.isEmpty() || !etSearch.hasFocus()) {
+            hideSearchSuggestions()
+            return
+        }
+
+        val dp = resources.displayMetrics.density
+        // Match exact horizontal width of the search box (exclude Cài đặt button width)
+        val lp = llSearchSuggestionsScroll.layoutParams as? FrameLayout.LayoutParams
+        if (lp != null && ::btnSettings.isInitialized && btnSettings.width > 0) {
+            lp.marginEnd = btnSettings.width + (8 * dp).toInt()
+            llSearchSuggestionsScroll.layoutParams = lp
+        }
+
+        llSearchSuggestionsList.removeAllViews()
+        for (item in items) {
+            val chipBg = GradientDrawable().apply {
+                setColor(Color.parseColor(if (item.isCorrection) "#E6221A0E" else "#EE0B0E14"))
+                cornerRadius = 8 * dp
+                setStroke(
+                    (1 * dp).toInt(),
+                    Color.parseColor(if (item.isCorrection) "#99FBBF24" else "#38FFFFFF")
+                )
+            }
+            val tvChip = TextView(this).apply {
+                text = if (item.isCorrection) "✦ ${item.label}" else item.label
+                textSize = 11.5f
+                setTypeface(null, android.graphics.Typeface.BOLD)
+                setTextColor(Color.parseColor(if (item.isCorrection) "#FCD34D" else "#FFFFFF"))
+                maxLines = 1
+                ellipsize = android.text.TextUtils.TruncateAt.END
+                maxWidth = (170 * dp).toInt()
+                minWidth = (96 * dp).toInt()
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                background = chipBg
+                setPadding((10 * dp).toInt(), (7 * dp).toInt(), (10 * dp).toInt(), (7 * dp).toInt())
+                isClickable = true
+                isFocusable = true
+                layoutParams = LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    LinearLayout.LayoutParams.WRAP_CONTENT
+                ).apply {
+                    marginEnd = (6 * dp).toInt()
+                }
+            }
+            tvChip.setOnClickListener {
+                etSearch.setText(item.query)
+                etSearch.setSelection(item.query.length)
+                hideSearchSuggestions()
+                hideKeyboard()
+                when (activeTab) {
+                    ActiveTab.YOUTUBE -> triggerYoutubeSearch(item.query, immediate = true)
+                    ActiveTab.SOUNDCLOUD -> triggerSoundCloudSearch(item.query, immediate = true)
+                    ActiveTab.KARAOKE -> renderCatalog()
+                    ActiveTab.EFFECTS -> Unit
+                }
+            }
+            llSearchSuggestionsList.addView(tvChip)
+        }
+        llSearchSuggestionsScroll.visibility = View.VISIBLE
+    }
+
     private fun hideKeyboard() {
         hideSystemImeOnly()
+        hideSearchSuggestions()
         if (::customKeyboard.isInitialized) {
             customKeyboard.visibility = View.GONE
         }
@@ -1125,18 +1381,25 @@ class MainActivity : AppCompatActivity() {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_DOWN) {
             val kbVisible = ::customKeyboard.isInitialized && customKeyboard.visibility == View.VISIBLE
-            if (kbVisible || currentFocus === etSearch) {
+            val sugVisible = ::llSearchSuggestionsScroll.isInitialized && llSearchSuggestionsScroll.visibility == View.VISIBLE
+            if (kbVisible || sugVisible || currentFocus === etSearch) {
                 val x = ev.rawX.toInt()
                 val y = ev.rawY.toInt()
                 val searchRect = Rect()
                 val kbRect = Rect()
+                val sugRect = Rect()
                 etSearch.getGlobalVisibleRect(searchRect)
                 val inKb = if (kbVisible) {
                     customKeyboard.getGlobalVisibleRect(kbRect) && kbRect.contains(x, y)
                 } else {
                     false
                 }
-                if (!searchRect.contains(x, y) && !inKb) {
+                val inSug = if (sugVisible) {
+                    llSearchSuggestionsScroll.getGlobalVisibleRect(sugRect) && sugRect.contains(x, y)
+                } else {
+                    false
+                }
+                if (!searchRect.contains(x, y) && !inKb && !inSug) {
                     hideKeyboard()
                 }
             }
@@ -1161,22 +1424,37 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun parseSafeTabColor(hex: String?, fallback: String): Int =
+        runCatching { Color.parseColor(hex?.takeIf { it.isNotBlank() } ?: fallback) }
+            .getOrDefault(Color.parseColor(fallback))
+
+    private fun withAlphaColor(baseColor: Int, alpha: Int): Int =
+        Color.argb(alpha.coerceIn(0, 255), Color.red(baseColor), Color.green(baseColor), Color.blue(baseColor))
+
     private fun updateTabSelectionUi() {
         if (!::btnTabKaraoke.isInitialized) return
-        fun styleTab(btn: Button, selected: Boolean, bgHex: String, strokeHex: String) {
+        val prefs = getPosterPrefs()
+        val kColor = parseSafeTabColor(prefs.getString("tab_color_karaoke", "#F59E0B"), "#F59E0B")
+        val yColor = parseSafeTabColor(prefs.getString("tab_color_youtube", "#EF4444"), "#EF4444")
+        val sColor = parseSafeTabColor(prefs.getString("tab_color_soundcloud", "#F97316"), "#F97316")
+        val eColor = parseSafeTabColor(prefs.getString("tab_color_effects", "#A855F7"), "#A855F7")
+
+        fun styleTab(btn: Button, selected: Boolean, accentColor: Int) {
             val gd = GradientDrawable().apply {
                 shape = GradientDrawable.RECTANGLE
                 cornerRadius = 10f
-                setColor(Color.parseColor(bgHex))
-                if (selected) setStroke(3, Color.parseColor(strokeHex))
-                else setStroke(1, Color.parseColor("#2A2F3A"))
+                setColor(withAlphaColor(accentColor, if (selected) 52 else 22))
+                if (selected) setStroke(3, accentColor)
+                else setStroke(1, withAlphaColor(accentColor, 65))
             }
             btn.background = gd
+            btn.setTextColor(Color.WHITE)
+            TextViewCompat.setCompoundDrawableTintList(btn, ColorStateList.valueOf(accentColor))
         }
-        styleTab(btnTabKaraoke, activeTab == ActiveTab.KARAOKE, if (activeTab == ActiveTab.KARAOKE) "#2B2014" else "#1E1A16", "#F59E0B")
-        styleTab(btnTabYoutube, activeTab == ActiveTab.YOUTUBE, if (activeTab == ActiveTab.YOUTUBE) "#2E1618" else "#241416", "#EF4444")
-        styleTab(btnTabSoundCloud, activeTab == ActiveTab.SOUNDCLOUD, if (activeTab == ActiveTab.SOUNDCLOUD) "#2D1A10" else "#231710", "#F97316")
-        styleTab(btnTabEffects, activeTab == ActiveTab.EFFECTS, if (activeTab == ActiveTab.EFFECTS) "#241633" else "#1B1424", "#A855F7")
+        styleTab(btnTabKaraoke, activeTab == ActiveTab.KARAOKE, kColor)
+        styleTab(btnTabYoutube, activeTab == ActiveTab.YOUTUBE, yColor)
+        styleTab(btnTabSoundCloud, activeTab == ActiveTab.SOUNDCLOUD, sColor)
+        styleTab(btnTabEffects, activeTab == ActiveTab.EFFECTS, eColor)
     }
 
     private fun setupControls() {
@@ -1184,10 +1462,9 @@ class MainActivity : AppCompatActivity() {
             hideKeyboard()
             resetAutoFullscreen()
             activeTab = ActiveTab.KARAOKE
-            if (etSearch.text.toString().trim().isEmpty()) {
-                etSearch.setText("KARAOKE ")
-                etSearch.setSelection(etSearch.text.length)
-            }
+            etSearch.setText("KARAOKE ")
+            etSearch.setSelection(etSearch.text.length)
+            hideSearchSuggestions()
             updateSearchHintForActiveTab()
             updateTabSelectionUi()
             renderCatalog()
@@ -1196,50 +1473,31 @@ class MainActivity : AppCompatActivity() {
             hideKeyboard()
             resetAutoFullscreen()
             activeTab = ActiveTab.YOUTUBE
-            if (etSearch.text.toString().trim().isEmpty()) {
-                etSearch.setText("KARAOKE ")
-                etSearch.setSelection(etSearch.text.length)
-            }
+            etSearch.setText("KARAOKE ")
+            etSearch.setSelection(etSearch.text.length)
+            hideSearchSuggestions()
             updateSearchHintForActiveTab()
             updateTabSelectionUi()
             renderCatalog()
-            val q = etSearch.text.toString()
-            if (youtubeResults.size <= defaultYoutubeSongs.size || q.trim() != lastYoutubeQuery) {
-                triggerYoutubeSearch(q, immediate = true)
-            }
+            triggerYoutubeSearch("KARAOKE ", immediate = true)
         }
         btnTabSoundCloud.setOnClickListener {
             hideKeyboard()
             resetAutoFullscreen()
             activeTab = ActiveTab.SOUNDCLOUD
-            val cur = etSearch.text.toString()
-            val stripped = cur.replace(Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("\\s+"), " ")
-                .trimStart()
-            if (stripped != cur) {
-                etSearch.setText(stripped)
-                etSearch.setSelection(stripped.length)
-            }
+            etSearch.setText("")
+            hideSearchSuggestions()
             updateSearchHintForActiveTab()
             updateTabSelectionUi()
             renderCatalog()
-            val q = etSearch.text.toString()
-            if (soundCloudLiveResults.isEmpty() || q.trim() != lastSoundCloudQuery) {
-                triggerSoundCloudSearch(q, immediate = true)
-            }
+            triggerSoundCloudSearch("", immediate = true)
         }
         btnTabEffects.setOnClickListener {
             hideKeyboard()
             resetAutoFullscreen()
             activeTab = ActiveTab.EFFECTS
-            val cur = etSearch.text.toString()
-            val stripped = cur.replace(Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE), "")
-                .replace(Regex("\\s+"), " ")
-                .trimStart()
-            if (stripped != cur) {
-                etSearch.setText(stripped)
-                etSearch.setSelection(stripped.length)
-            }
+            etSearch.setText("")
+            hideSearchSuggestions()
             updateSearchHintForActiveTab()
             updateTabSelectionUi()
             renderCatalog()
@@ -1296,7 +1554,9 @@ class MainActivity : AppCompatActivity() {
             etSearch.isCursorVisible = hasFocus
             if (hasFocus) {
                 showCustomKeyboard()
+                updateSearchSuggestions(etSearch.text.toString())
             } else {
+                hideSearchSuggestions()
                 resetAutoFullscreen()
             }
         }
@@ -1304,7 +1564,13 @@ class MainActivity : AppCompatActivity() {
         etSearch.setOnEditorActionListener { _, actionId, event ->
             val isEnter = event != null && event.keyCode == KeyEvent.KEYCODE_ENTER && event.action == KeyEvent.ACTION_DOWN
             if (actionId == EditorInfo.IME_ACTION_SEARCH || isEnter) {
-                val q = etSearch.text.toString().trim()
+                val rawQ = etSearch.text.toString().trim()
+                val corr = SmartSearchHelper.autoCorrectQuery(rawQ, getActiveSearchLang())
+                val q = if (corr.didCorrect && !isSoundCloudUrl(rawQ)) corr.corrected else rawQ
+                if (corr.didCorrect && !isSoundCloudUrl(rawQ)) {
+                    etSearch.setText(q)
+                    etSearch.setSelection(q.length)
+                }
                 if (isSoundCloudUrl(q) && (activeTab == ActiveTab.SOUNDCLOUD || activeTab == ActiveTab.YOUTUBE)) {
                     submitSoundCloudUrl(q)
                 } else {
@@ -1315,6 +1581,7 @@ class MainActivity : AppCompatActivity() {
                         ActiveTab.EFFECTS -> Unit
                     }
                 }
+                hideSearchSuggestions()
                 hideKeyboard()
                 true
             } else {
@@ -1328,10 +1595,20 @@ class MainActivity : AppCompatActivity() {
             override fun afterTextChanged(s: Editable?) {
                 resetAutoFullscreen()
                 val text = s?.toString().orEmpty()
-                if (isSoundCloudUrl(text)) return
+                if (isSoundCloudUrl(text)) {
+                    hideSearchSuggestions()
+                    return
+                }
+                updateSearchSuggestions(text)
                 when (activeTab) {
-                    ActiveTab.YOUTUBE -> triggerYoutubeSearch(text)
-                    ActiveTab.SOUNDCLOUD -> triggerSoundCloudSearch(text)
+                    ActiveTab.YOUTUBE -> {
+                        renderCatalog()
+                        triggerYoutubeSearch(text)
+                    }
+                    ActiveTab.SOUNDCLOUD -> {
+                        renderCatalog()
+                        triggerSoundCloudSearch(text)
+                    }
                     ActiveTab.KARAOKE -> renderCatalog()
                     ActiveTab.EFFECTS -> Unit
                 }
@@ -1457,10 +1734,20 @@ class MainActivity : AppCompatActivity() {
             val result = AppUpdateManager.checkForUpdate(this@MainActivity)
             result.onSuccess { info ->
                 latestUpdateInfo = info
+                val lang = getPosterPrefs().getString("app_language", "vi").orEmpty()
+                val base = when (lang) {
+                    "en" -> "Settings"
+                    "zh" -> "设置"
+                    else -> "Cài đặt"
+                }
                 if (info.hasUpdate) {
-                    btnSettings.text = "Cài đặt •"
+                    btnSettings.text = "$base •"
+                    if (::tvSplashUpdate.isInitialized) {
+                        tvSplashUpdate.text = "Cập nhật ứng dụng phiên bản mới VERSION ${info.versionName}"
+                        tvSplashUpdate.visibility = View.VISIBLE
+                    }
                 } else {
-                    btnSettings.text = "Cài đặt"
+                    btnSettings.text = base
                 }
             }
         }
@@ -1471,6 +1758,7 @@ class MainActivity : AppCompatActivity() {
         initialTab: String = "general"
     ) {
         isSettingsDialogOpen = true
+        mainHandler.removeCallbacks(autoFullRunnable)
         mainHandler.removeCallbacks(greetingCycleRunnable)
         if (::tvGreetingMarquee.isInitialized) tvGreetingMarquee.clearAnimation()
         if (::greetingMarqueeBar.isInitialized) greetingMarqueeBar.visibility = View.GONE
@@ -1501,6 +1789,10 @@ class MainActivity : AppCompatActivity() {
         val btnToggleTabYoutube = dialogView.findViewById<Button>(R.id.btnToggleTabYoutube)
         val btnToggleTabSoundCloud = dialogView.findViewById<Button>(R.id.btnToggleTabSoundCloud)
         val btnToggleTabEffects = dialogView.findViewById<Button>(R.id.btnToggleTabEffects)
+        val btnColorTabKaraoke = dialogView.findViewById<Button>(R.id.btnColorTabKaraoke)
+        val btnColorTabYoutube = dialogView.findViewById<Button>(R.id.btnColorTabYoutube)
+        val btnColorTabSoundCloud = dialogView.findViewById<Button>(R.id.btnColorTabSoundCloud)
+        val btnColorTabEffects = dialogView.findViewById<Button>(R.id.btnColorTabEffects)
         val etGreetingText = dialogView.findViewById<EditText>(R.id.etGreetingText)
         val etGreetingTextColor = dialogView.findViewById<EditText>(R.id.etGreetingTextColor)
         val etGreetingStrokeColor = dialogView.findViewById<EditText>(R.id.etGreetingStrokeColor)
@@ -1574,6 +1866,7 @@ class MainActivity : AppCompatActivity() {
         val btnToggleWifiPassword = dialogView.findViewById<Button>(R.id.btnToggleWifiPassword)
 
         // 6. Hỗ trợ từ xa, 7. Android, 8. Thoát
+        val ivRemoteQrBitmap = dialogView.findViewById<ImageView>(R.id.ivRemoteQrBitmap)
         val tvRemoteConfigCode = dialogView.findViewById<TextView>(R.id.tvRemoteConfigCode)
         val btnGenerateQrRestart = dialogView.findViewById<Button>(R.id.btnGenerateQrRestart)
         val btnOpenAndroidSettings = dialogView.findViewById<Button>(R.id.btnOpenAndroidSettings)
@@ -1640,6 +1933,26 @@ class MainActivity : AppCompatActivity() {
             refreshTabVisibilityBtns(); applyMainUiFromSettings()
         }
 
+        val tabColorPalette = listOf("#F59E0B", "#EF4444", "#F97316", "#A855F7", "#22D3EE", "#10B981", "#EC4899", "#3B82F6")
+        fun bindTabColorBtn(btn: Button, prefKey: String, defaultHex: String) {
+            fun applySwatch(hex: String) {
+                btn.setBackgroundColor(parseSafeTabColor(hex, defaultHex))
+            }
+            applySwatch(prefs.getString(prefKey, defaultHex).orEmpty().ifBlank { defaultHex })
+            btn.setOnClickListener {
+                val cur = prefs.getString(prefKey, defaultHex).orEmpty().ifBlank { defaultHex }
+                val idx = tabColorPalette.indexOfFirst { it.equals(cur, ignoreCase = true) }
+                val next = tabColorPalette[(idx + 1) % tabColorPalette.size]
+                prefs.edit().putString(prefKey, next).apply()
+                applySwatch(next)
+                updateTabSelectionUi()
+            }
+        }
+        bindTabColorBtn(btnColorTabKaraoke, "tab_color_karaoke", "#F59E0B")
+        bindTabColorBtn(btnColorTabYoutube, "tab_color_youtube", "#EF4444")
+        bindTabColorBtn(btnColorTabSoundCloud, "tab_color_soundcloud", "#F97316")
+        bindTabColorBtn(btnColorTabEffects, "tab_color_effects", "#A855F7")
+
         etGreetingText.setText(prefs.getString("greeting_text", "").orEmpty())
         etGreetingTextColor.setText(prefs.getString("greeting_text_color", "#FCD34D").orEmpty().ifBlank { "#FCD34D" })
         etGreetingStrokeColor.setText(prefs.getString("greeting_stroke_color", "#000000").orEmpty().ifBlank { "#000000" })
@@ -1672,10 +1985,31 @@ class MainActivity : AppCompatActivity() {
         }
 
         var lang = prefs.getString("app_language", "vi").orEmpty()
+        fun applyDialogLanguage(code: String) {
+            val en = code == "en"
+            val zh = code == "zh"
+            btnClose.text = when { en -> "1. Exit Settings"; zh -> "1. 退出设置"; else -> "1. Thoát cài đặt" }
+            btnTabGeneral.text = when { en -> "2. General"; zh -> "2. 通用设置"; else -> "2. Cài đặt chung" }
+            btnTabLibrary.text = when { en -> "3. Music Library"; zh -> "3. 音乐库"; else -> "3. Thư viện nhạc" }
+            btnTabYoutube.text = when { en -> "4. YouTube Settings"; zh -> "4. YouTube设置"; else -> "4. Cài đặt YouTube" }
+            btnTabAdvanced.text = when { en -> "5. Advanced"; zh -> "5. 高级设置"; else -> "5. Cài đặt nâng cao" }
+            btnTabRemote.text = when { en -> "6. Remote Support"; zh -> "6. 远程支持"; else -> "6. Hỗ trợ từ xa" }
+            btnOpenAndroidSettings.text = when { en -> "Android Settings"; zh -> "Android设置"; else -> "Cài đặt Android" }
+            btnStandbyBox.text = when { en -> "Power Off (Standby)"; zh -> "关机（待机）"; else -> "Tắt máy (Standby)" }
+            btnExitToLauncher.text = when { en -> "Exit App"; zh -> "退出应用"; else -> "Thoát ứng dụng" }
+            btnGenerateQrRestart.text = when {
+                en -> "End remote session & restart"
+                zh -> "结束远程控制并重启"
+                else -> "Kết thúc điều khiển & khởi động lại"
+            }
+            btnDiagnoseNetwork.text = when { en -> "Diagnostics"; zh -> "网络诊断"; else -> "Chẩn đoán mạng" }
+            btnCheck.text = when { en -> "Check"; zh -> "检查"; else -> "Kiểm tra" }
+        }
         fun refreshLangBtns() {
             styleToggleBtn(btnLangVi, lang != "en" && lang != "zh")
             styleToggleBtn(btnLangEn, lang == "en")
             styleToggleBtn(btnLangZh, lang == "zh")
+            applyDialogLanguage(lang)
         }
         refreshLangBtns()
         btnLangVi.setOnClickListener {
@@ -1700,7 +2034,7 @@ class MainActivity : AppCompatActivity() {
             prefs.edit().putBoolean("disallow_prioritize", checked).apply()
             renderQueue()
         }
-        swShowQrOnTv.isChecked = prefs.getBoolean("show_qr_on_tv", false)
+        swShowQrOnTv.isChecked = prefs.getBoolean("show_qr_on_tv", true)
         swShowQrOnTv.setOnCheckedChangeListener { _, checked ->
             prefs.edit().putBoolean("show_qr_on_tv", checked).apply()
             applyMainUiFromSettings()
@@ -1928,17 +2262,25 @@ class MainActivity : AppCompatActivity() {
             btnToggleWifiPassword.text = if (wifiPwdVisible) "Ẩn" else "Hiện"
         }
 
-        // --- 6. HỖ TRỢ TỪ XA ---
-        tvRemoteConfigCode.text = "KBOX-$deviceMac\nLAN: ${getLocalLanIp()}\nPIN: $passcode"
+        // --- 6. HỖ TRỢ TỪ XA (chỉ hiện mã QR & thông tin kết nối) ---
+        val remoteLan = getLocalLanIp()
+        val remoteQrPayload = """{"app":"KBoxKaraoke","ver":"${BuildConfig.VERSION_NAME}","id":"$deviceMac","lan":"$remoteLan","pin":"$passcode"}"""
+        QrCodeGenerator.generateBitmap(remoteQrPayload, 320)?.let { bmp ->
+            ivRemoteQrBitmap.setImageBitmap(bmp)
+        }
+        tvRemoteConfigCode.text = "ID: $deviceMac  ·  LAN: $remoteLan  ·  PIN: $passcode"
 
-        val dialog = AlertDialog.Builder(this)
+        val dialog = AlertDialog.Builder(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
             .setView(dialogView)
             .setCancelable(true)
             .create()
 
         dialog.setOnShowListener {
-            val w = (resources.displayMetrics.widthPixels * 0.94f).toInt()
-            dialog.window?.setLayout(w, ViewGroup.LayoutParams.WRAP_CONTENT)
+            dialog.window?.setLayout(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            dialog.window?.setBackgroundDrawableResource(android.R.color.black)
         }
 
         fun persistTextInputs() {
@@ -1965,8 +2307,14 @@ class MainActivity : AppCompatActivity() {
         btnGenerateQrRestart.setOnClickListener {
             persistTextInputs()
             dialog.dismiss()
-            Toast.makeText(this, "Đã tạo mã QR cấu hình — đang khởi động lại...", Toast.LENGTH_SHORT).show()
-            mainHandler.postDelayed({ recreate() }, 600L)
+            Toast.makeText(this, "Đã kết thúc hỗ trợ từ xa — đang khởi động lại...", Toast.LENGTH_SHORT).show()
+            val restartIntent = Intent(this, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+            }
+            mainHandler.postDelayed({
+                startActivity(restartIntent)
+                finish()
+            }, 500L)
         }
         btnOpenAndroidSettings.setOnClickListener {
             runCatching { startActivity(Intent(Settings.ACTION_SETTINGS)) }
@@ -2102,8 +2450,9 @@ class MainActivity : AppCompatActivity() {
     private fun triggerYoutubeSearch(rawQuery: String, immediate: Boolean = false) {
         searchJob?.cancel()
         searchJob = uiScope.launch {
-            if (!immediate) delay(450)
-            val trimmed = rawQuery.trim()
+            if (!immediate) delay(150)
+            val corrected = SmartSearchHelper.autoCorrectQuery(rawQuery, getActiveSearchLang()).corrected
+            val trimmed = corrected.trim()
             val cleaned = if (trimmed.isBlank() || trimmed.equals("karaoke", ignoreCase = true)) {
                 "karaoke viet nam hay nhat"
             } else {
@@ -2118,6 +2467,9 @@ class MainActivity : AppCompatActivity() {
             if (results.isNotEmpty()) {
                 youtubeResults.clear()
                 youtubeResults.addAll(results)
+                if (etSearch.hasFocus() && activeTab == ActiveTab.YOUTUBE) {
+                    updateSearchSuggestions(etSearch.text.toString())
+                }
             } else if (activeTab == ActiveTab.YOUTUBE) {
                 Toast.makeText(
                     this@MainActivity,
@@ -2161,8 +2513,9 @@ class MainActivity : AppCompatActivity() {
         if (isSoundCloudUrl(rawQuery)) return
         scSearchJob?.cancel()
         scSearchJob = uiScope.launch {
-            if (!immediate) delay(450)
-            val cleaned = rawQuery.replace(Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE), "")
+            if (!immediate) delay(150)
+            val corrected = SmartSearchHelper.autoCorrectQuery(rawQuery, getActiveSearchLang()).corrected
+            val cleaned = corrected.replace(Regex("\\bkaraoke\\b", RegexOption.IGNORE_CASE), "")
                 .replace(Regex("\\s+"), " ")
                 .trim()
             val effective = cleaned.ifBlank { "nhac viet lofi remix" }
@@ -2175,6 +2528,9 @@ class MainActivity : AppCompatActivity() {
             if (results.isNotEmpty()) {
                 soundCloudLiveResults.clear()
                 soundCloudLiveResults.addAll(results)
+                if (etSearch.hasFocus() && activeTab == ActiveTab.SOUNDCLOUD) {
+                    updateSearchSuggestions(etSearch.text.toString())
+                }
             }
             if (activeTab == ActiveTab.SOUNDCLOUD) renderCatalog()
         }
@@ -2187,30 +2543,70 @@ class MainActivity : AppCompatActivity() {
         tvDuration.text = formatDuration(song.durationSec)
         if (song.mediaUrl.startsWith("http") && song.mediaUrl.contains("soundcloud.com", ignoreCase = true) && !song.mediaUrl.endsWith(".mp3", ignoreCase = true) && !song.mediaUrl.endsWith(".m3u8", ignoreCase = true)) {
             autoSkipJob?.cancel()
-            isYoutubeMode = true
-            isYoutubePlaying = true
-            activeYoutubeId = ""
-            playerManager.player.pause()
+            stopYoutubeEmbedded()
             idlePosterContainer.visibility = View.GONE
             playerView.visibility = View.GONE
             tvPlayerMessage.visibility = View.GONE
-            youtubeWebView.visibility = View.VISIBLE
+            scCoverContainer.visibility = View.VISIBLE
+            tvScTitle.text = song.title
+            tvScArtist.text = song.artist
+            ivScBg.setImageDrawable(null)
+            ivScArt.setImageResource(R.drawable.ic_music)
             setPlayPauseUi(true)
-            val encoded = Uri.encode(song.mediaUrl)
-            val embedHtml = """
-                <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
-                <body style="margin:0;background:#000;overflow:hidden;">
-                <iframe width="100%" height="100%" style="position:fixed;inset:0;border:0;" allow="autoplay"
-                  src="https://w.soundcloud.com/player/?url=$encoded&auto_play=true&visual=true&show_comments=false&show_user=true"></iframe>
-                </body></html>
-            """.trimIndent()
-            youtubeWebView.loadDataWithBaseURL("https://w.soundcloud.com/", embedHtml, "text/html", "UTF-8", null)
+
+            val artUrl = song.thumbnailUrl.trim()
+            if (artUrl.startsWith("http")) {
+                uiScope.launch {
+                    val bmp = withContext(Dispatchers.IO) {
+                        runCatching {
+                            URL(artUrl).openStream().use { stream ->
+                                BitmapFactory.decodeStream(stream)
+                            }
+                        }.getOrNull()
+                    }
+                    if (bmp != null && currentSong?.id == song.id) {
+                        ivScBg.setImageBitmap(bmp)
+                        ivScArt.setImageBitmap(bmp)
+                    }
+                }
+            }
+
+            // Resolve direct MP3/HLS stream for native Media3 ExoPlayer (reliable after APK install)
+            uiScope.launch {
+                val directUrl = resolver.resolveSoundCloudStreamUrl(song.mediaUrl)
+                if (currentSong?.id != song.id) return@launch
+                if (directUrl != null) {
+                    isYoutubeMode = false
+                    youtubeWebView.visibility = View.GONE
+                    scCoverContainer.visibility = View.VISIBLE
+                    playerManager.playStream(directUrl)
+                } else {
+                    // Fallback to SoundCloud player WebView behind opaque clean cover
+                    isYoutubeMode = true
+                    isYoutubePlaying = true
+                    activeYoutubeId = ""
+                    playerManager.player.pause()
+                    youtubeWebView.visibility = View.VISIBLE
+                    scCoverContainer.visibility = View.VISIBLE
+                    val encoded = Uri.encode(song.mediaUrl)
+                    val embedHtml = """
+                        <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
+                        <body style="margin:0;background:#000;overflow:hidden;">
+                        <iframe width="100%" height="100%" style="position:fixed;inset:0;border:0;" allow="autoplay"
+                          src="https://w.soundcloud.com/player/?url=$encoded&auto_play=true&buying=false&liking=false&sharing=false&download=false&show_comments=false&show_playcount=false&show_user=false&show_artwork=false&show_reposts=false&show_teaser=false&hide_related=true&visual=false"></iframe>
+                        </body></html>
+                    """.trimIndent()
+                    youtubeWebView.loadDataWithBaseURL("https://w.soundcloud.com/", embedHtml, "text/html", "UTF-8", null)
+                }
+            }
         } else if (song.mediaUrl.startsWith("http")) {
             stopYoutubeEmbedded()
+            scCoverContainer.visibility = View.GONE
             idlePosterContainer.visibility = View.GONE
             playerView.visibility = View.VISIBLE
             playerManager.playStream(song.mediaUrl)
         } else if (song.sourceType == SourceType.YOUTUBE && song.youtubeId.isNotBlank()) {
+            scCoverContainer.visibility = View.GONE
             // Thử server stream MP4/HLS trước; nếu không có, phát nhúng trực tiếp trong khung video của app
             uiScope.launch {
                 val url = resolver.resolveYoutubeStreamUrl(song.youtubeId)
@@ -2226,6 +2622,7 @@ class MainActivity : AppCompatActivity() {
             }
         } else {
             stopYoutubeEmbedded()
+            scCoverContainer.visibility = View.GONE
             idlePosterContainer.visibility = View.VISIBLE
             updateIdlePosterImage()
             playerView.visibility = View.GONE
@@ -2240,8 +2637,9 @@ class MainActivity : AppCompatActivity() {
 
     private fun playNextSong(skipScoring: Boolean = false) {
         val hadSong = currentSong != null
+        val isSoundCloudSong = currentSong?.sourceType == SourceType.SOUNDCLOUD
         val scoringOn = getPosterPrefs().getBoolean("scoring_enabled", false)
-        if (!skipScoring && hadSong && scoringOn && ::scoreOverlay.isInitialized) {
+        if (!skipScoring && !isSoundCloudSong && hadSong && scoringOn && ::scoreOverlay.isInitialized) {
             val randomScore = Random.nextInt(82, 101)
             val verdict = when {
                 randomScore >= 95 -> "XUẤT SẮC!"
@@ -2397,7 +2795,8 @@ class MainActivity : AppCompatActivity() {
 
     private fun scheduleAutoFullscreen() {
         mainHandler.removeCallbacks(autoFullRunnable)
-        mainHandler.postDelayed(autoFullRunnable, 15_000L)
+        if (isSettingsDialogOpen) return
+        mainHandler.postDelayed(autoFullRunnable, 10_000L)
     }
 
     private fun resetAutoFullscreen() {
@@ -2436,17 +2835,19 @@ class MainActivity : AppCompatActivity() {
             return
         }
 
-        val query = etSearch.text.toString().replace("karaoke", "", ignoreCase = true).trim().lowercase()
+        val rawSearch = etSearch.text.toString()
+        val searchLang = getActiveSearchLang()
+        val coreQuery = SmartSearchHelper.extractCoreQuery(rawSearch, searchLang)
         val combinedSearch = getPosterPrefs().getBoolean("combined_search", false)
         val list = if (combinedSearch) {
-            (serverSongs + soundCloudLiveResults + soundCloudSongs + youtubeResults).filter {
-                query.isEmpty() || it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
-            }
+            SmartSearchHelper.filterAndRank(
+                serverSongs + soundCloudLiveResults + soundCloudSongs + youtubeResults,
+                rawSearch,
+                searchLang
+            )
         } else {
             when (activeTab) {
-                ActiveTab.KARAOKE -> serverSongs.filter {
-                    query.isEmpty() || it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
-                }
+                ActiveTab.KARAOKE -> SmartSearchHelper.filterAndRank(serverSongs, rawSearch, searchLang)
                 ActiveTab.SOUNDCLOUD -> {
                     val userAdded = soundCloudSongs.filter { it.mediaUrl.isNotBlank() }
                     val source = if (soundCloudLiveResults.isNotEmpty()) {
@@ -2454,15 +2855,13 @@ class MainActivity : AppCompatActivity() {
                     } else {
                         soundCloudSongs
                     }
-                    if (soundCloudLiveResults.isNotEmpty()) {
-                        source
-                    } else {
-                        source.filter {
-                            query.isEmpty() || it.title.lowercase().contains(query) || it.artist.lowercase().contains(query)
-                        }
-                    }
+                    if (coreQuery.isEmpty()) source
+                    else SmartSearchHelper.filterAndRank(source, rawSearch, searchLang)
                 }
-                ActiveTab.YOUTUBE -> youtubeResults.toList()
+                ActiveTab.YOUTUBE -> {
+                    if (coreQuery.isEmpty()) youtubeResults.toList()
+                    else SmartSearchHelper.filterAndRank(youtubeResults, rawSearch, searchLang)
+                }
                 ActiveTab.EFFECTS -> emptyList()
             }
         }
@@ -2511,7 +2910,7 @@ class MainActivity : AppCompatActivity() {
                 override fun getItemCount(): Int = list.size
                 override fun onBindViewHolder(holder: CardVH, position: Int) {
                     val song = list[position]
-                    holder.title.text = song.title
+                    holder.title.text = SmartSearchHelper.cleanDisplayTitle(song.title)
                     holder.artist.text = if (isSearchingYoutube && position == 0) {
                         "${song.artist} · Đang cập nhật..."
                     } else {
@@ -2557,7 +2956,7 @@ class MainActivity : AppCompatActivity() {
                 } else {
                     holder.thumb.visibility = View.GONE
                 }
-                holder.title.text = song.title
+                holder.title.text = SmartSearchHelper.cleanDisplayTitle(song.title)
                 holder.artist.text = if (activeTab == ActiveTab.SOUNDCLOUD && isSearchingSoundCloud && position == 0) {
                     "${song.artist} · Đang cập nhật..."
                 } else {

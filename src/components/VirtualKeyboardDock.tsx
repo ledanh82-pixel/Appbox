@@ -252,6 +252,7 @@ function setNativeValue(
 interface VirtualKeyboardDockProps {
   accentColor: string;
   embedded?: boolean;
+  placement?: 'catalog' | 'floating';
   scopeRef?: RefObject<HTMLElement | null>;
   ignoreSelector?: string;
 }
@@ -259,6 +260,7 @@ interface VirtualKeyboardDockProps {
 export function VirtualKeyboardDock({
   accentColor,
   embedded = false,
+  placement = 'catalog',
   scopeRef,
   ignoreSelector,
 }: VirtualKeyboardDockProps) {
@@ -516,14 +518,14 @@ export function VirtualKeyboardDock({
     : 'rounded-sm bg-[#12161D] text-slate-200 ring-1 ring-white/15 hover:bg-[#1E2430]';
 
   const surfaceCls = isGboard
-    ? 'bg-[#12161D]/98 border-t border-white/12 backdrop-blur-md'
-    : 'bg-[#0B0E13]/98 border-t border-white/20 backdrop-blur-md';
+    ? 'bg-[#12161D]/96 backdrop-blur-md'
+    : 'bg-[#0B0E13]/96 backdrop-blur-md';
 
-  const keyH = embedded ? 'h-6 sm:h-[27px]' : 'h-9 sm:h-10';
-  const stripH = embedded ? 'h-[22px]' : 'h-7';
-  const keyText = embedded ? 'text-[11px] sm:text-xs' : 'text-sm sm:text-[15px]';
-  const sideW = embedded ? 'w-9 sm:w-11' : 'w-12 sm:w-16';
-  const sideNarrowW = embedded ? 'w-9 sm:w-10' : 'w-12 sm:w-14';
+  const keyH = embedded ? 'h-[29px] sm:h-[32px]' : 'h-10 sm:h-11';
+  const stripH = embedded ? 'h-[24px] sm:h-[26px]' : 'h-8';
+  const keyText = embedded ? 'text-[13px] sm:text-[15px]' : 'text-base sm:text-[17px]';
+  const sideW = embedded ? 'w-9 sm:w-10' : 'w-12 sm:w-16';
+  const sideNarrowW = embedded ? 'w-8 sm:w-9' : 'w-12 sm:w-14';
 
   const renderCharKey = (
     char: string,
@@ -541,7 +543,7 @@ export function VirtualKeyboardDock({
         type="button"
         onMouseDown={keepFocus}
         onClick={() => insertText(out, opts?.composeHangul)}
-        className={`flex ${keyH} flex-1 min-w-0 items-center justify-center ${keyText} font-medium transition select-none ${keyBase} ${
+        className={`flex ${keyH} flex-1 min-w-0 items-center justify-center ${keyText} font-semibold leading-none transition select-none ${keyBase} ${
           opts?.extraCls ?? ''
         }`}
       >
@@ -550,18 +552,25 @@ export function VirtualKeyboardDock({
     );
   };
 
+  const positionCls = embedded
+    ? placement === 'floating'
+      ? 'absolute bottom-2 left-1/2 -translate-x-1/2 z-[80] w-[520px] max-w-[92%] rounded-2xl border border-white/15 shadow-[0_14px_40px_rgba(0,0,0,0.75)]'
+      : 'absolute bottom-1.5 left-1/2 -translate-x-1/2 z-40 w-[96%] max-w-[540px] rounded-xl border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.7)]'
+    : 'fixed bottom-0 inset-x-0 z-[100] border-t border-white/15 shadow-[0_-10px_32px_rgba(0,0,0,0.65)]';
+
   return (
     <div
       ref={dockRef}
+      data-ui-el="keyboard"
       role="region"
       aria-label="Bàn phím ảo đa ngôn ngữ"
-      className={`${
-        embedded ? 'absolute bottom-0 inset-x-0 z-50' : 'fixed bottom-0 inset-x-0 z-[100]'
-      } shadow-[0_-12px_40px_rgba(0,0,0,0.65)] ${surfaceCls}`}
+      className={`${positionCls} ${surfaceCls}`}
     >
       <div
         className={`mx-auto flex w-full ${
-          embedded ? 'flex-col gap-1 px-2 pt-1.5 pb-1.5' : 'max-w-[1040px] flex-col gap-1.5 px-2.5 sm:px-4 pt-2 pb-2.5'
+          embedded
+            ? 'flex-col gap-1 sm:gap-1.5 px-2 py-2'
+            : 'max-w-[1040px] flex-col gap-1.5 px-2.5 sm:px-4 pt-2 pb-2.5'
         }`}
       >
 
@@ -576,8 +585,8 @@ export function VirtualKeyboardDock({
                 onMouseDown={keepFocus}
                 onClick={() => insertText(ch)}
                 className={`flex ${stripH} ${
-                  embedded ? 'min-w-[22px] text-[11px]' : 'min-w-[30px] text-sm'
-                } flex-1 items-center justify-center font-medium transition ${specialKeyBase}`}
+                  embedded ? 'min-w-[24px] text-[13px]' : 'min-w-[32px] text-[15px]'
+                } flex-1 items-center justify-center font-semibold transition ${specialKeyBase}`}
               >
                 {ch}
               </button>
@@ -594,8 +603,8 @@ export function VirtualKeyboardDock({
                 onMouseDown={keepFocus}
                 onClick={() => insertText(snippet)}
                 className={`flex ${stripH} px-2 flex-1 items-center justify-center ${
-                  embedded ? 'text-[10px]' : 'text-[11px]'
-                } font-mono font-medium whitespace-nowrap transition ${specialKeyBase}`}
+                  embedded ? 'text-[11px]' : 'text-xs'
+                } font-mono font-semibold whitespace-nowrap transition ${specialKeyBase}`}
               >
                 {snippet}
               </button>
@@ -604,7 +613,7 @@ export function VirtualKeyboardDock({
         )}
 
         {/* Main Key Rows */}
-        <div className={`flex flex-col ${embedded ? 'gap-1' : 'gap-1.5'}`}>
+        <div className={`flex flex-col ${embedded ? 'gap-1 sm:gap-1.5' : 'gap-1.5'}`}>
           {(language === 'vi' || language === 'en' || language === 'zh') && (
             <>
               <div className="flex gap-1">{QWERTY_ROWS[0].map((c) => renderCharKey(c))}</div>
@@ -623,7 +632,7 @@ export function VirtualKeyboardDock({
                       ? { backgroundColor: `${accentColor}55`, color: '#FFFFFF' }
                       : undefined
                   }
-                  className={`flex ${keyH} ${sideW} shrink-0 items-center justify-center text-[10px] sm:text-xs font-semibold transition ${specialKeyBase}`}
+                  className={`flex ${keyH} ${sideW} shrink-0 items-center justify-center text-xs sm:text-sm font-bold transition ${specialKeyBase}`}
                 >
                   {capsLock ? 'CAPS' : shifted ? '⇧' : '↑'}
                 </button>
@@ -635,7 +644,7 @@ export function VirtualKeyboardDock({
                   aria-label="Xóa lùi"
                   className={`flex ${keyH} ${sideW} shrink-0 items-center justify-center transition ${specialKeyBase}`}
                 >
-                  <Delete size={embedded ? 13 : 16} />
+                  <Delete size={embedded ? 15 : 18} />
                 </button>
               </div>
             </>
@@ -659,7 +668,7 @@ export function VirtualKeyboardDock({
                   onMouseDown={keepFocus}
                   onClick={() => setShifted((s) => !s)}
                   style={shifted ? { backgroundColor: accentColor, color: '#FFFFFF' } : undefined}
-                  className={`flex ${keyH} ${sideW} shrink-0 items-center justify-center text-[10px] sm:text-xs font-semibold transition ${specialKeyBase}`}
+                  className={`flex ${keyH} ${sideW} shrink-0 items-center justify-center text-xs sm:text-sm font-bold transition ${specialKeyBase}`}
                 >
                   쌍
                 </button>
@@ -673,7 +682,7 @@ export function VirtualKeyboardDock({
                   aria-label="Xóa lùi"
                   className={`flex ${keyH} ${sideW} shrink-0 items-center justify-center transition ${specialKeyBase}`}
                 >
-                  <Delete size={embedded ? 13 : 16} />
+                  <Delete size={embedded ? 15 : 18} />
                 </button>
               </div>
             </>
@@ -692,7 +701,7 @@ export function VirtualKeyboardDock({
                       aria-label="Xóa lùi"
                       className={`flex ${keyH} ${sideNarrowW} shrink-0 items-center justify-center transition ${specialKeyBase}`}
                     >
-                      <Delete size={embedded ? 13 : 16} />
+                      <Delete size={embedded ? 15 : 18} />
                     </button>
                   )}
                 </div>
@@ -713,7 +722,7 @@ export function VirtualKeyboardDock({
                       aria-label="Xóa lùi"
                       className={`flex ${keyH} ${sideNarrowW} shrink-0 items-center justify-center transition ${specialKeyBase}`}
                     >
-                      <Delete size={embedded ? 13 : 16} />
+                      <Delete size={embedded ? 15 : 18} />
                     </button>
                   )}
                 </div>
@@ -744,7 +753,7 @@ export function VirtualKeyboardDock({
                       aria-label="Xóa lùi"
                       className={`flex ${keyH} ${sideNarrowW} shrink-0 items-center justify-center transition ${specialKeyBase}`}
                     >
-                      <Delete size={embedded ? 13 : 16} />
+                      <Delete size={embedded ? 15 : 18} />
                     </button>
                   )}
                 </div>
@@ -759,8 +768,8 @@ export function VirtualKeyboardDock({
               onMouseDown={keepFocus}
               onClick={() => selectLanguage(language === 'num' ? 'vi' : 'num')}
               className={`flex ${keyH} ${
-                embedded ? 'w-10 sm:w-12 text-[10px]' : 'w-14 sm:w-18 text-xs'
-              } shrink-0 items-center justify-center font-semibold transition ${specialKeyBase}`}
+                embedded ? 'w-11 sm:w-[52px] text-[11px] sm:text-xs' : 'w-14 sm:w-18 text-sm'
+              } shrink-0 items-center justify-center font-bold transition ${specialKeyBase}`}
             >
               {language === 'num' ? 'ABC' : '?123'}
             </button>
@@ -771,8 +780,8 @@ export function VirtualKeyboardDock({
                 onMouseDown={keepFocus}
                 onClick={() => setJaKatakana((k) => !k)}
                 className={`flex ${keyH} ${
-                  embedded ? 'w-10 text-[10px]' : 'w-14 text-xs'
-                } shrink-0 items-center justify-center font-semibold transition ${specialKeyBase}`}
+                  embedded ? 'w-11 text-xs' : 'w-14 text-sm'
+                } shrink-0 items-center justify-center font-bold transition ${specialKeyBase}`}
               >
                 {jaKatakana ? 'かな' : 'カナ'}
               </button>
@@ -793,10 +802,10 @@ export function VirtualKeyboardDock({
                     : undefined
                 }
                 className={`flex ${keyH} ${
-                  embedded ? 'w-11 sm:w-13 text-[10px]' : 'w-12 sm:w-16 text-[11px]'
-                } items-center justify-center gap-0.5 font-semibold transition ${specialKeyBase}`}
+                  embedded ? 'w-12 sm:w-[56px] text-[11px] sm:text-xs' : 'w-14 sm:w-16 text-xs'
+                } items-center justify-center gap-0.5 font-bold transition ${specialKeyBase}`}
               >
-                <Globe size={embedded ? 12 : 14} />
+                <Globe size={embedded ? 13 : 15} />
                 <span>{activeLangMeta.shortLabel}</span>
               </button>
 
@@ -843,8 +852,8 @@ export function VirtualKeyboardDock({
               onMouseDown={keepFocus}
               onClick={() => insertText(' ')}
               className={`flex ${keyH} flex-1 items-center justify-center ${
-                embedded ? 'text-[10px]' : 'text-xs'
-              } font-medium text-slate-300 transition ${keyBase}`}
+                embedded ? 'text-xs sm:text-[13px]' : 'text-sm'
+              } font-semibold text-slate-200 transition ${keyBase}`}
             >
               {activeLangMeta.label}
             </button>
@@ -854,8 +863,8 @@ export function VirtualKeyboardDock({
               onMouseDown={keepFocus}
               onClick={() => insertText('.')}
               className={`flex ${keyH} ${
-                embedded ? 'w-7 sm:w-9 text-xs' : 'w-10 sm:w-12 text-sm'
-              } shrink-0 items-center justify-center font-bold transition ${specialKeyBase}`}
+                embedded ? 'w-8 sm:w-9 text-base' : 'w-10 sm:w-12 text-lg'
+              } shrink-0 items-center justify-center font-bold leading-none transition ${specialKeyBase}`}
             >
               .
             </button>
@@ -873,7 +882,7 @@ export function VirtualKeyboardDock({
                 isGboard ? 'rounded-lg' : 'rounded-sm'
               }`}
             >
-              <ArrowRight size={embedded ? 15 : 18} />
+              <ArrowRight size={embedded ? 17 : 20} />
             </button>
           </div>
         </div>

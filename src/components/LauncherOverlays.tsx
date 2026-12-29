@@ -7,11 +7,11 @@ import {
   Globe,
   MonitorPlay,
   Music,
+  Play,
   Tv,
   Wifi,
   WifiOff,
   X,
-  Youtube,
 } from 'lucide-react';
 import type { ComponentType } from 'react';
 
@@ -24,7 +24,7 @@ export interface AndroidLauncherApp {
 }
 
 export const ANDROID_LAUNCHER_APPS: AndroidLauncherApp[] = [
-  { id: 'youtube', name: 'YouTube', bgColor: '#DC2626', iconColor: '#FFFFFF', Icon: Youtube },
+  { id: 'youtube', name: 'YouTube', bgColor: '#DC2626', iconColor: '#FFFFFF', Icon: Play },
   { id: 'netflix', name: 'Netflix', bgColor: '#18181B', iconColor: '#EF4444', Icon: Film },
   { id: 'spotify', name: 'Spotify', bgColor: '#15803D', iconColor: '#FFFFFF', Icon: Music },
   { id: 'vtvgo', name: 'VTV Go', bgColor: '#1D4ED8', iconColor: '#FFFFFF', Icon: Tv },

@@ -68,4 +68,7 @@ dependencies {
 
     // OkHttp gọi API tìm kiếm & giải mã luồng stream trực tiếp
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
+
+    // ZXing tạo mã QR thật cho TV Out & Hỗ trợ từ xa
+    implementation("com.google.zxing:core:3.5.3")
 }

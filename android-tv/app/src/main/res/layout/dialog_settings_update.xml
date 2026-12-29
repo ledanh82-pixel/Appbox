@@ -1,22 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
-    android:layout_height="wrap_content"
-    android:background="@drawable/bg_panel"
+    android:layout_height="match_parent"
+    android:background="#0B0E13"
     android:orientation="vertical"
-    android:padding="12dp">
+    android:padding="8dp">
 
-    <!-- Single 16:9-friendly 8-section Settings dialog -->
+    <!-- Fullscreen Settings layout -->
     <LinearLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="match_parent"
         android:baselineAligned="false"
         android:orientation="horizontal">
 
         <!-- Left Sidebar: 1. Exit Settings + 2..8 Sections -->
         <ScrollView
-            android:layout_width="176dp"
-            android:layout_height="395dp"
+            android:layout_width="196dp"
+            android:layout_height="match_parent"
             android:background="#0D1015">
 
             <LinearLayout
@@ -53,7 +53,7 @@
 
                 <Button android:id="@+id/btnSettingsTabGeneral" android:layout_width="match_parent" android:layout_height="36dp" android:background="@drawable/bg_btn_accent" android:drawableStart="@drawable/ic_settings" android:drawablePadding="8dp" android:gravity="start|center_vertical" android:minWidth="0dp" android:minHeight="0dp" android:paddingStart="10dp" android:paddingEnd="8dp" android:singleLine="true" android:text="2. Cài đặt chung" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
                 <Button android:id="@+id/btnSettingsTabLibrary" android:layout_width="match_parent" android:layout_height="36dp" android:layout_marginTop="4dp" android:background="@drawable/bg_btn_dark" android:drawableStart="@drawable/ic_library" android:drawablePadding="8dp" android:gravity="start|center_vertical" android:minWidth="0dp" android:minHeight="0dp" android:paddingStart="10dp" android:paddingEnd="8dp" android:singleLine="true" android:text="3. Thư viện nhạc" android:textAllCaps="false" android:textColor="@color/kbox_text_muted" android:textSize="11sp" android:textStyle="bold" />
-                <Button android:id="@+id/btnSettingsTabYoutube" android:layout_width="match_parent" android:layout_height="36dp" android:layout_marginTop="4dp" android:background="@drawable/bg_btn_dark" android:drawableStart="@drawable/ic_youtube" android:drawablePadding="8dp" android:gravity="start|center_vertical" android:minWidth="0dp" android:minHeight="0dp" android:paddingStart="10dp" android:paddingEnd="8dp" android:singleLine="true" android:text="4. Cài đặt YouTube" android:textAllCaps="false" android:textColor="@color/kbox_text_muted" android:textSize="11sp" android:textStyle="bold" />
+                <Button android:id="@+id/btnSettingsTabYoutube" android:layout_width="match_parent" android:layout_height="36dp" android:layout_marginTop="4dp" android:background="@drawable/bg_btn_dark" android:drawableStart="@drawable/ic_play" android:drawablePadding="8dp" android:gravity="start|center_vertical" android:minWidth="0dp" android:minHeight="0dp" android:paddingStart="10dp" android:paddingEnd="8dp" android:singleLine="true" android:text="4. Cài đặt YouTube" android:textAllCaps="false" android:textColor="@color/kbox_text_muted" android:textSize="11sp" android:textStyle="bold" />
                 <Button android:id="@+id/btnSettingsTabAdvanced" android:layout_width="match_parent" android:layout_height="36dp" android:layout_marginTop="4dp" android:background="@drawable/bg_btn_dark" android:drawableStart="@drawable/ic_sliders" android:drawablePadding="8dp" android:gravity="start|center_vertical" android:minWidth="0dp" android:minHeight="0dp" android:paddingStart="10dp" android:paddingEnd="8dp" android:singleLine="true" android:text="5. Cài đặt nâng cao" android:textAllCaps="false" android:textColor="@color/kbox_text_muted" android:textSize="11sp" android:textStyle="bold" />
                 <Button android:id="@+id/btnSettingsTabRemote" android:layout_width="match_parent" android:layout_height="36dp" android:layout_marginTop="4dp" android:background="@drawable/bg_btn_dark" android:drawableStart="@drawable/ic_qr" android:drawablePadding="8dp" android:gravity="start|center_vertical" android:minWidth="0dp" android:minHeight="0dp" android:paddingStart="10dp" android:paddingEnd="8dp" android:singleLine="true" android:text="6. Hỗ trợ từ xa" android:textAllCaps="false" android:textColor="@color/kbox_text_muted" android:textSize="11sp" android:textStyle="bold" />
 
@@ -76,9 +76,10 @@
         <!-- Right Scrollable Content Pane -->
         <ScrollView
             android:layout_width="0dp"
-            android:layout_height="395dp"
+            android:layout_height="match_parent"
             android:layout_marginStart="10dp"
             android:layout_weight="1"
+            android:background="#12151B"
             android:fadeScrollbars="false">
 
             <FrameLayout
@@ -112,12 +113,16 @@
                     <ProgressBar android:id="@+id/pbUpdateDownload" style="?android:attr/progressBarStyleHorizontal" android:layout_width="match_parent" android:layout_height="6dp" android:max="100" android:progress="0" android:progressTint="@color/kbox_accent" android:visibility="gone" />
 
                     <!-- Quản lý tắt/mở 4 thư mục -->
-                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="Quản lý tắt/mở thư mục ngoài màn hình:" android:textColor="@color/kbox_text" android:textSize="11sp" android:textStyle="bold" />
+                    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="Quản lý tắt/mở &amp; đổi màu thư mục ngoài màn hình:" android:textColor="@color/kbox_text" android:textSize="11sp" android:textStyle="bold" />
                     <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="4dp" android:orientation="horizontal">
                         <Button android:id="@+id/btnToggleTabKaraoke" android:layout_width="0dp" android:layout_height="30dp" android:layout_weight="1" android:background="@drawable/bg_btn_accent" android:minWidth="0dp" android:minHeight="0dp" android:text="KARAOKE" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="9sp" />
+                        <Button android:id="@+id/btnColorTabKaraoke" android:layout_width="24dp" android:layout_height="30dp" android:layout_marginStart="2dp" android:background="#F59E0B" android:contentDescription="Đổi màu mục KARAOKE" android:minWidth="0dp" android:minHeight="0dp" />
                         <Button android:id="@+id/btnToggleTabYoutube" android:layout_width="0dp" android:layout_height="30dp" android:layout_marginStart="4dp" android:layout_weight="1" android:background="@drawable/bg_btn_accent" android:minWidth="0dp" android:minHeight="0dp" android:text="YOUTUBE" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="9sp" />
+                        <Button android:id="@+id/btnColorTabYoutube" android:layout_width="24dp" android:layout_height="30dp" android:layout_marginStart="2dp" android:background="#EF4444" android:contentDescription="Đổi màu mục YOUTUBE" android:minWidth="0dp" android:minHeight="0dp" />
                         <Button android:id="@+id/btnToggleTabSoundCloud" android:layout_width="0dp" android:layout_height="30dp" android:layout_marginStart="4dp" android:layout_weight="1" android:background="@drawable/bg_btn_accent" android:minWidth="0dp" android:minHeight="0dp" android:text="SOUNDCLOUD" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="9sp" />
+                        <Button android:id="@+id/btnColorTabSoundCloud" android:layout_width="24dp" android:layout_height="30dp" android:layout_marginStart="2dp" android:background="#F97316" android:contentDescription="Đổi màu mục SOUNDCLOUD" android:minWidth="0dp" android:minHeight="0dp" />
                         <Button android:id="@+id/btnToggleTabEffects" android:layout_width="0dp" android:layout_height="30dp" android:layout_marginStart="4dp" android:layout_weight="1" android:background="@drawable/bg_btn_accent" android:minWidth="0dp" android:minHeight="0dp" android:text="HIỆU ỨNG" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="9sp" />
+                        <Button android:id="@+id/btnColorTabEffects" android:layout_width="24dp" android:layout_height="30dp" android:layout_marginStart="2dp" android:background="#A855F7" android:contentDescription="Đổi màu mục HIỆU ỨNG" android:minWidth="0dp" android:minHeight="0dp" />
                     </LinearLayout>
 
                     <!-- Lời chào -->
@@ -294,12 +299,11 @@
                     </LinearLayout>
                 </LinearLayout>
 
-                <!-- 6. HỖ TRỢ TỪ XA -->
-                <LinearLayout android:id="@+id/panelSettingsRemote" android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center_horizontal" android:orientation="vertical" android:padding="12dp" android:visibility="gone">
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:gravity="center" android:text="Hỗ trợ cấu hình từ xa qua QR WebView" android:textColor="@color/kbox_text" android:textSize="13sp" android:textStyle="bold" />
-                    <TextView android:id="@+id/tvRemoteConfigCode" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:background="#F8FAFC" android:gravity="center" android:padding="14dp" android:text="KBOX-REMOTE" android:textColor="#0F172A" android:textSize="12sp" android:textStyle="bold" />
-                    <TextView android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="8dp" android:gravity="center" android:text="Sau khi tạo mã QR tự tạo, phần mềm sẽ tự động khởi động lại." android:textColor="@color/kbox_text_muted" android:textSize="11sp" />
-                    <Button android:id="@+id/btnGenerateQrRestart" android:layout_width="wrap_content" android:layout_height="38dp" android:layout_marginTop="10dp" android:background="@drawable/bg_btn_accent" android:paddingStart="16dp" android:paddingEnd="16dp" android:text="Tạo mã QR &amp; khởi động lại" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
+                <!-- 6. HỖ TRỢ TỪ XA (Chỉ hiển thị mã QR & thông tin kết nối, tự khởi động lại khi kết thúc) -->
+                <LinearLayout android:id="@+id/panelSettingsRemote" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center" android:orientation="vertical" android:padding="20dp" android:visibility="gone">
+                    <ImageView android:id="@+id/ivRemoteQrBitmap" android:layout_width="190dp" android:layout_height="190dp" android:background="#FFFFFF" android:contentDescription="Mã QR hỗ trợ từ xa" android:padding="8dp" android:scaleType="fitCenter" />
+                    <TextView android:id="@+id/tvRemoteConfigCode" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="12dp" android:gravity="center" android:text="KBOX-REMOTE" android:textColor="#E2E8F0" android:textSize="13sp" android:textStyle="bold" />
+                    <Button android:id="@+id/btnGenerateQrRestart" android:layout_width="wrap_content" android:layout_height="38dp" android:layout_marginTop="14dp" android:background="@drawable/bg_btn_accent" android:paddingStart="18dp" android:paddingEnd="18dp" android:text="Kết thúc điều khiển &amp; khởi động lại" android:textAllCaps="false" android:textColor="#FFFFFF" android:textSize="11sp" android:textStyle="bold" />
                 </LinearLayout>
 
                 <!-- Hidden Manifest URL holder used internally -->

@@ -46,6 +46,7 @@ import {
   loadVideoPosterUrl,
   saveVideoPosterUrl,
 } from '../utils/videoPosterStore';
+import { TvLogoOverlayPanel } from './TvLogoOverlayPanel';
 
 export type CatalogFilter =
   | 'ALL'
@@ -55,6 +56,7 @@ export type CatalogFilter =
   | 'LATEST'
   | 'DEMO'
   | 'TV_BANNER'
+  | 'TV_LOGO'
   | 'ADD_EFFECT';
 
 interface SongCatalogPanelProps {
@@ -335,6 +337,7 @@ export function SongCatalogPanel({
               { id: 'LATEST', label: `Mới cập nhật (${counts.latest})` },
               { id: 'DEMO', label: `Video/Ảnh Demo (${previewDemoMedia ? 1 : 0})` },
               { id: 'TV_BANNER', label: `Banner TV (${tvBanners.length})` },
+              { id: 'TV_LOGO', label: 'Chèn Logo' },
               { id: 'ADD_EFFECT', label: `Thêm kỹ xảo (${customEffects.length})` },
             ] as { id: CatalogFilter; label: string }[]
           ).map((tab) => (
@@ -356,7 +359,7 @@ export function SongCatalogPanel({
           ))}
         </div>
 
-        {activeFilter !== 'DEMO' && activeFilter !== 'TV_BANNER' && (
+        {activeFilter !== 'DEMO' && activeFilter !== 'TV_BANNER' && activeFilter !== 'TV_LOGO' && (
           <div className="flex items-center gap-2 flex-1 sm:flex-initial justify-end">
             <div className="relative flex-1 sm:w-64">
               <Search
@@ -796,6 +799,8 @@ export function SongCatalogPanel({
             </div>
           )}
         </div>
+      ) : activeFilter === 'TV_LOGO' ? (
+        <TvLogoOverlayPanel accentColor={accentColor} onNotify={onNotify} />
       ) : activeFilter === 'ADD_EFFECT' ? (
         <div className="space-y-4 rounded-xl bg-[#13161B] p-4 ring-1 ring-white/8">
           <div className="space-y-1">

@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { ACCENT_PRESETS, WALLPAPER_PRESETS } from '../data/defaults';
+import { UiThemeCustomizerCard } from './UiThemeCustomizerCard';
 import type {
   AppIconConfig,
   AppStudioState,
@@ -236,6 +237,7 @@ export function DemoSettingsPanel({
                 <button
                   key={preset.hex}
                   type="button"
+                  data-theme-swatch="true"
                   onClick={() =>
                     onChangeSettings({ ...settings, accentColor: preset.hex })
                   }
@@ -280,6 +282,8 @@ export function DemoSettingsPanel({
             />
           </label>
         </div>
+
+        <UiThemeCustomizerCard accentColor={settings.accentColor} />
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
           <div className="flex items-center justify-between rounded-lg bg-[#0B0D10] px-3 py-2 ring-1 ring-white/8">

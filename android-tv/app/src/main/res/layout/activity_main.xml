@@ -52,7 +52,7 @@
                         android:cursorVisible="false"
                         android:hint="@string/search_hint"
                         android:imeOptions="actionSearch"
-                        android:inputType="text"
+                        android:inputType="textNoSuggestions"
                         android:maxLines="1"
                         android:text="KARAOKE "
                         android:textColor="@color/kbox_text"
@@ -89,17 +89,54 @@
                     android:textStyle="bold" />
             </LinearLayout>
 
-            <!-- Songs / Effects List -->
-            <androidx.recyclerview.widget.RecyclerView
-                android:id="@+id/rvCatalog"
+            <!-- Songs / Effects List + Compact Left-Column Keyboard Overlay -->
+            <FrameLayout
                 android:layout_width="match_parent"
                 android:layout_height="0dp"
                 android:layout_marginTop="10dp"
                 android:layout_marginBottom="10dp"
-                android:layout_weight="1"
-                android:background="@drawable/bg_panel"
-                android:clipToPadding="false"
-                android:padding="8dp" />
+                android:layout_weight="1">
+
+                <androidx.recyclerview.widget.RecyclerView
+                    android:id="@+id/rvCatalog"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="@drawable/bg_panel"
+                    android:clipToPadding="false"
+                    android:padding="8dp" />
+
+                <!-- Live Search Suggestions Horizontal Row (same width as search bar) -->
+                <HorizontalScrollView
+                    android:id="@+id/llSearchSuggestionsScroll"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="top|start"
+                    android:elevation="16dp"
+                    android:fillViewport="true"
+                    android:scrollbars="none"
+                    android:visibility="gone">
+
+                    <LinearLayout
+                        android:id="@+id/llSearchSuggestionsList"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:paddingTop="2dp"
+                        android:paddingBottom="4dp" />
+                </HorizontalScrollView>
+
+                <!-- In-app Compact Floating Virtual Keyboard (centered inside left catalog panel) -->
+                <com.kbox.karaoke.ui.CustomKeyboardView
+                    android:id="@+id/customKeyboard"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_gravity="bottom|center_horizontal"
+                    android:layout_marginStart="20dp"
+                    android:layout_marginEnd="20dp"
+                    android:layout_marginBottom="6dp"
+                    android:elevation="12dp"
+                    android:visibility="gone" />
+            </FrameLayout>
 
             <!-- Bottom 4 Source Buttons: KARAOKE | YOUTUBE | SOUNDCLOUD | HIỆU ỨNG -->
             <LinearLayout
@@ -114,9 +151,15 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableStart="@drawable/ic_mic"
+                    android:drawablePadding="4dp"
+                    android:gravity="center"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:singleLine="true"
                     android:text="@string/tab_karaoke"
                     android:textColor="@color/kbox_text"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
 
                 <Button
@@ -126,9 +169,15 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableStart="@drawable/ic_play"
+                    android:drawablePadding="4dp"
+                    android:gravity="center"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:singleLine="true"
                     android:text="@string/tab_youtube"
                     android:textColor="@color/kbox_youtube"
-                    android:textSize="12sp"
+                    android:textSize="11sp"
                     android:textStyle="bold" />
 
                 <Button
@@ -138,9 +187,15 @@
                     android:layout_marginEnd="6dp"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableStart="@drawable/ic_music"
+                    android:drawablePadding="4dp"
+                    android:gravity="center"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:singleLine="true"
                     android:text="@string/tab_soundcloud"
                     android:textColor="@color/kbox_soundcloud"
-                    android:textSize="11sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
 
                 <Button
@@ -149,9 +204,15 @@
                     android:layout_height="match_parent"
                     android:layout_weight="1"
                     android:background="@drawable/bg_btn_dark"
+                    android:drawableStart="@drawable/ic_sliders"
+                    android:drawablePadding="4dp"
+                    android:gravity="center"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:singleLine="true"
                     android:text="@string/tab_effects"
                     android:textColor="@color/kbox_effect"
-                    android:textSize="11sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
 
                 <Button
@@ -180,7 +241,7 @@
             android:orientation="vertical"
             android:padding="10dp">
 
-            <!-- Mini 16:9 Live Video Viewport (shared player moved to fullscreen on tap or after 15s) -->
+            <!-- Mini 16:9 Live Video Viewport (shared player moved to fullscreen on tap or after 10s) -->
             <FrameLayout
                 android:id="@+id/miniPlayerSlot"
                 android:layout_width="match_parent"
@@ -198,13 +259,77 @@
                     app:surface_type="texture_view"
                     app:use_controller="false" />
 
-                <!-- Embedded YouTube IFrame Player (stays inside the app, no external browser!) -->
+                <!-- Embedded YouTube / SoundCloud audio WebView (stays inside the app, no external browser!) -->
                 <WebView
                     android:id="@+id/youtubeWebView"
                     android:layout_width="match_parent"
                     android:layout_height="match_parent"
                     android:background="#000000"
                     android:visibility="gone" />
+
+                <!-- Clean SoundCloud playback stage (covers iframe completely: zero heart/share/follow icons) -->
+                <FrameLayout
+                    android:id="@+id/scCoverContainer"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:background="#0A0C10"
+                    android:clickable="false"
+                    android:focusable="false"
+                    android:visibility="gone">
+
+                    <ImageView
+                        android:id="@+id/ivScBg"
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:alpha="0.35"
+                        android:contentDescription="@null"
+                        android:scaleType="centerCrop" />
+
+                    <View
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:background="#99080A0F" />
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="match_parent"
+                        android:gravity="center"
+                        android:orientation="vertical"
+                        android:padding="16dp">
+
+                        <ImageView
+                            android:id="@+id/ivScArt"
+                            android:layout_width="96dp"
+                            android:layout_height="96dp"
+                            android:background="#151820"
+                            android:contentDescription="@null"
+                            android:scaleType="centerCrop"
+                            android:src="@drawable/ic_music" />
+
+                        <TextView
+                            android:id="@+id/tvScTitle"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="10dp"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:maxLines="2"
+                            android:textColor="#FFFFFF"
+                            android:textSize="14sp"
+                            android:textStyle="bold" />
+
+                        <TextView
+                            android:id="@+id/tvScArtist"
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:layout_marginTop="3dp"
+                            android:ellipsize="end"
+                            android:gravity="center"
+                            android:maxLines="1"
+                            android:textColor="#CBD5E1"
+                            android:textSize="11sp" />
+                    </LinearLayout>
+                </FrameLayout>
 
                 <!-- Idle Demo / Poster view shown when queue is empty (no auto-play of random songs) -->
                 <FrameLayout
@@ -563,39 +688,162 @@
             android:textStyle="bold" />
     </FrameLayout>
 
-    <!-- TV QR / Passcode Card (always ON TOP of greeting marquee) -->
+    <!-- Top-most TV overlay stack: Software/Source logo row above 10%-smaller QR + Paused badge -->
     <LinearLayout
-        android:id="@+id/tvQrCard"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="top|start"
-        android:layout_marginStart="14dp"
-        android:layout_marginTop="14dp"
-        android:background="#F8FAFC"
+        android:layout_marginStart="12dp"
+        android:layout_marginTop="12dp"
         android:clickable="false"
-        android:elevation="12dp"
-        android:gravity="center"
-        android:orientation="vertical"
-        android:padding="5dp"
-        android:visibility="gone">
+        android:elevation="14dp"
+        android:orientation="vertical">
 
-        <TextView
+        <!-- Row 1: Auto-inserted Software Logo + Source Logo -->
+        <LinearLayout
+            android:id="@+id/tvLogoRow"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:text="QUÉT QR / ZALO"
-            android:textColor="#0F172A"
-            android:textSize="6sp"
-            android:textStyle="bold" />
+            android:layout_marginBottom="5dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:visibility="gone">
 
-        <TextView
-            android:id="@+id/tvQrRoomCode"
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_tv_brand_badge"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="6dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="3dp">
+
+                <ImageView
+                    android:layout_width="11dp"
+                    android:layout_height="11dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_mic"
+                    android:tint="#FBBF24" />
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="4dp"
+                    android:singleLine="true"
+                    android:text="KBOX"
+                    android:textColor="#FFFFFF"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tvSourceLogoBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="5dp"
+                android:background="@drawable/bg_tv_source_badge"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="6dp"
+                android:paddingTop="3dp"
+                android:paddingEnd="7dp"
+                android:paddingBottom="3dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/ivSourceLogoIcon"
+                    android:layout_width="10dp"
+                    android:layout_height="10dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_play"
+                    android:tint="#FFFFFF" />
+
+                <TextView
+                    android:id="@+id/tvSourceLogoLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="3dp"
+                    android:singleLine="true"
+                    android:text="YouTube"
+                    android:textColor="#FFFFFF"
+                    android:textSize="9sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
+
+        <!-- Row 2: 10%-smaller QR / Passcode Card + Paused Badge -->
+        <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginTop="1dp"
-            android:text="KBOX"
-            android:textColor="#B45309"
-            android:textSize="8sp"
-            android:textStyle="bold" />
+            android:clickable="false"
+            android:gravity="top"
+            android:orientation="horizontal">
+
+            <LinearLayout
+                android:id="@+id/tvQrCard"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="8dp"
+                android:background="#FFFFFF"
+                android:clickable="false"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="4dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:id="@+id/ivQrBitmap"
+                    android:layout_width="68dp"
+                    android:layout_height="68dp"
+                    android:contentDescription="QR chọn bài"
+                    android:scaleType="fitCenter" />
+
+                <TextView
+                    android:id="@+id/tvQrRoomCode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="KBOX"
+                    android:textColor="#0F172A"
+                    android:textSize="8sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/tvPausedBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="@drawable/bg_paused_badge"
+                android:clickable="false"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:paddingStart="10dp"
+                android:paddingTop="8dp"
+                android:paddingEnd="12dp"
+                android:paddingBottom="8dp"
+                android:visibility="gone">
+
+                <ImageView
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_pause"
+                    android:tint="#FCD34D" />
+
+                <TextView
+                    android:id="@+id/tvPausedLabel"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="6dp"
+                    android:singleLine="true"
+                    android:text="TẠM DỪNG"
+                    android:textColor="#FCD34D"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+        </LinearLayout>
     </LinearLayout>
 
     <!-- Dynamic Animated Score Stage Popup after song ends -->
@@ -726,12 +974,90 @@
         </LinearLayout>
     </FrameLayout>
 
-    <!-- In-app Custom Multi-Language Virtual Keyboard (shown only when tapping search box) -->
-    <com.kbox.karaoke.ui.CustomKeyboardView
-        android:id="@+id/customKeyboard"
+    <!-- Boot Splash follows -->
+
+    <!-- Timed App Boot Splash with bottom-left version & new update notification -->
+    <FrameLayout
+        android:id="@+id/bootSplashOverlay"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:layout_gravity="bottom"
-        android:elevation="12dp"
-        android:visibility="gone" />
+        android:layout_height="match_parent"
+        android:background="#090B0F"
+        android:clickable="true"
+        android:elevation="30dp"
+        android:focusable="true"
+        android:visibility="visible">
+
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp">
+
+            <ImageView
+                android:layout_width="64dp"
+                android:layout_height="64dp"
+                android:contentDescription="@null"
+                android:src="@drawable/ic_kbox_launcher" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="14dp"
+                android:text="KaraokeBox Studio"
+                android:textColor="#FFFFFF"
+                android:textSize="22sp"
+                android:textStyle="bold" />
+
+            <ProgressBar
+                android:id="@+id/pbBootSplash"
+                style="?android:attr/progressBarStyleHorizontal"
+                android:layout_width="220dp"
+                android:layout_height="6dp"
+                android:layout_marginTop="16dp"
+                android:max="100"
+                android:progress="0"
+                android:progressTint="#F59E0B" />
+
+            <TextView
+                android:id="@+id/tvBootSplashStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Đang khởi động ứng dụng..."
+                android:textColor="#94A3B8"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <!-- Bottom-left version & new update notice -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="bottom|start"
+            android:layout_marginStart="20dp"
+            android:layout_marginBottom="18dp"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/tvSplashVersion"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="Phiên bản: KBOX 3.68.8"
+                android:textColor="#E2E8F0"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvSplashUpdate"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:text=""
+                android:textColor="#FCD34D"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+        </LinearLayout>
+    </FrameLayout>
 </FrameLayout>

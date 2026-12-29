@@ -6,6 +6,7 @@ import {
   Loader2,
   Mic,
   MicOff,
+  Music2,
   Pause,
   Play,
   Plus,
@@ -13,7 +14,9 @@ import {
   Search,
   Settings,
   SkipForward,
+  SlidersHorizontal,
   Trash2,
+  Tv,
   Upload,
   Volume1,
   Volume2,
@@ -41,6 +44,7 @@ import type {
   TVScreenMode,
 } from '../types';
 import { SquareAppIcon } from './AppIconPreview';
+import { CleanSoundCloudStage } from './CleanSoundCloudStage';
 import { ScoreStageOverlay } from './ScoreStageOverlay';
 import {
   IN_APP_SETTINGS_KEY,
@@ -72,6 +76,14 @@ import {
   loadVideoPosterUrl,
   VIDEO_POSTER_EVENT,
 } from '../utils/videoPosterStore';
+import {
+  autoCorrectQuery,
+  buildSearchSuggestions,
+  cleanSongTitle,
+  detectSearchLang,
+  scoreSongMatch,
+  type SearchSuggestionItem,
+} from '../utils/smartSearch';
 
 const EFFECT_AUTO_OFF_SECONDS = 5;
 const SOUNDCLOUD_URL_RE = /^https?:\/\/(?:www\.|m\.|on\.)?soundcloud\.com\/.+/i;
@@ -209,7 +221,7 @@ export function TVPreviewStage({
   const [wallpaperErr, setWallpaperErr] = useState(false);
   const [elapsed, setElapsed] = useState(34);
   const [youtubeSeekStart, setYoutubeSeekStart] = useState(0);
-  const [autoFullLeft, setAutoFullLeft] = useState(15);
+  const [autoFullLeft, setAutoFullLeft] = useState(10);
   const [toneShift, setToneShift] = useState<number>(0);
   const [clockText, setClockText] = useState('20:15');
   const [pickerSource, setPickerSource] = useState<
@@ -289,6 +301,60 @@ export function TVPreviewStage({
   const [inAppSettings, setInAppSettings] = useState<InAppGeneralSettings>(
     loadInAppGeneralSettings
   );
+  const [appBootActive, setAppBootActive] = useState(false);
+  const [appBootProgress, setAppBootProgress] = useState(0);
+  const [appBootRemSec, setAppBootRemSec] = useState(0);
+  const [bootUpdateVersion, setBootUpdateVersion] = useState<string>('');
+  const appBootTimerRef = useRef<number | null>(null);
+
+  const launchAppWithSplash = () => {
+    setShowAppDrawer(false);
+    setShowNetworkPanel(false);
+    setPickerSource(null);
+    const latest = loadInAppGeneralSettings();
+    const delaySec = Math.max(2, Math.min(60, latest.bootDelaySec || 3));
+    const totalMs = delaySec * 1000;
+    setAppBootProgress(0);
+    setAppBootRemSec(delaySec);
+    setBootUpdateVersion('');
+    setAppBootActive(true);
+    onChangeScreenMode('home');
+
+    // Check for newer app version online during boot splash
+    fetch(
+      `/api/app-update/check?url=${encodeURIComponent(
+        'https://github.com/ledanh82-pixel/Appbox/releases/download/latest-apk/version.json'
+      )}`
+    )
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.versionName && Number(data.versionCode) > 1) {
+          setBootUpdateVersion(String(data.versionName));
+        }
+      })
+      .catch(() => {});
+
+    if (appBootTimerRef.current) window.clearInterval(appBootTimerRef.current);
+    const startAt = Date.now();
+    appBootTimerRef.current = window.setInterval(() => {
+      const elapsed = Date.now() - startAt;
+      const pct = Math.min(100, Math.round((elapsed / totalMs) * 100));
+      const rem = Math.max(0, Math.ceil((totalMs - elapsed) / 1000));
+      setAppBootProgress(pct);
+      setAppBootRemSec(rem);
+      if (elapsed >= totalMs) {
+        if (appBootTimerRef.current) window.clearInterval(appBootTimerRef.current);
+        appBootTimerRef.current = null;
+        setAppBootActive(false);
+      }
+    }, 100);
+  };
+
+  useEffect(() => {
+    return () => {
+      if (appBootTimerRef.current) window.clearInterval(appBootTimerRef.current);
+    };
+  }, []);
   const [scorePopup, setScorePopup] = useState<number | null>(null);
   const [standbyActive, setStandbyActive] = useState(false);
   const t = useMemo(
@@ -309,8 +375,48 @@ export function TVPreviewStage({
   }, [scorePopup]);
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchBoxRef = useRef<HTMLDivElement>(null);
   const effectFileInputRef = useRef<HTMLInputElement>(null);
   const tvFrameRef = useRef<HTMLDivElement>(null);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [activeSugIdx, setActiveSugIdx] = useState(-1);
+  const [kbLangCode, setKbLangCode] = useState<string>(() => {
+    try {
+      return localStorage.getItem('karaoke_box_keyboard_lang_v1') || 'vi';
+    } catch {
+      return 'vi';
+    }
+  });
+
+  useEffect(() => {
+    const syncKbLang = (ev: Event) => {
+      const detail = (ev as CustomEvent<string>).detail;
+      if (detail) setKbLangCode(detail);
+    };
+    window.addEventListener('karaoke:keyboard-lang-changed', syncKbLang);
+    return () => window.removeEventListener('karaoke:keyboard-lang-changed', syncKbLang);
+  }, []);
+
+  const activeSearchLang = useMemo(
+    () =>
+      detectSearchLang(
+        kbLangCode === 'handwrite' || kbLangCode === 'num'
+          ? inAppSettings.language
+          : kbLangCode || inAppSettings.language
+      ),
+    [kbLangCode, inAppSettings.language]
+  );
+
+  useEffect(() => {
+    const onDocPointer = (e: PointerEvent) => {
+      if (!searchBoxRef.current) return;
+      if (searchBoxRef.current.contains(e.target as Node)) return;
+      setSearchFocused(false);
+      setActiveSugIdx(-1);
+    };
+    document.addEventListener('pointerdown', onDocPointer);
+    return () => document.removeEventListener('pointerdown', onDocPointer);
+  }, []);
   const videoRef = useRef<HTMLVideoElement>(null);
   const ytFrameRef = useRef<HTMLIFrameElement>(null);
   const elapsedRef = useRef(elapsed);
@@ -524,17 +630,20 @@ export function TVPreviewStage({
     setVideoError(null);
   }, [currentSong?.id, currentSong?.youtubeId, currentSong?.mediaUrl]);
 
-  // Live YouTube search when the YOUTUBE tab is active (similar to browsing YouTube.com)
+  // Live YouTube search when the YOUTUBE tab is active (triggers immediately from first char + auto-corrects typos)
   useEffect(() => {
     if (pickerSource !== 'YOUTUBE') return;
     const raw = searchQuery.trim();
     if (isSoundCloudUrl(raw)) return;
+    const { corrected } = autoCorrectQuery(raw, activeSearchLang);
     const effectiveQuery =
-      !raw || raw.toLowerCase() === 'karaoke' ? 'karaoke việt nam hay nhất' : raw;
+      !corrected || corrected.toLowerCase() === 'karaoke'
+        ? 'karaoke việt nam hay nhất'
+        : corrected;
 
     let cancelled = false;
     const controller = new AbortController();
-    const delay = ytSearchNonce > 0 ? 0 : 400;
+    const delay = ytSearchNonce > 0 ? 0 : 120;
 
     const timer = setTimeout(async () => {
       setLiveYtLoading(true);
@@ -591,19 +700,20 @@ export function TVPreviewStage({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [pickerSource, searchQuery, ytSearchNonce]);
+  }, [pickerSource, searchQuery, ytSearchNonce, activeSearchLang]);
 
-  // Live SoundCloud search when the SOUNDCLOUD tab is active
+  // Live SoundCloud search when the SOUNDCLOUD tab is active (triggers immediately from first char + auto-corrects typos)
   useEffect(() => {
     if (pickerSource !== 'SOUNDCLOUD') return;
     const raw = searchQuery.trim();
     if (isSoundCloudUrl(raw)) return;
-    const cleaned = raw.replace(/\bkaraoke\b/gi, '').replace(/\s+/g, ' ').trim();
+    const { corrected } = autoCorrectQuery(raw, activeSearchLang);
+    const cleaned = corrected.replace(/\bkaraoke\b/gi, '').replace(/\s+/g, ' ').trim();
     const effectiveQuery = cleaned || 'nhac viet lofi remix';
 
     let cancelled = false;
     const controller = new AbortController();
-    const delay = scSearchNonce > 0 ? 0 : 350;
+    const delay = scSearchNonce > 0 ? 0 : 120;
 
     const timer = setTimeout(async () => {
       setLiveScLoading(true);
@@ -659,7 +769,7 @@ export function TVPreviewStage({
       clearTimeout(timer);
       controller.abort();
     };
-  }, [pickerSource, searchQuery, scSearchNonce]);
+  }, [pickerSource, searchQuery, scSearchNonce, activeSearchLang]);
 
   useEffect(() => {
     try {
@@ -833,19 +943,19 @@ export function TVPreviewStage({
     if (currentSong?.sourceType === 'SERVER' && currentSong.mediaUrl.trim()) {
       pendingVideoTimeRef.current = elapsedRef.current;
     }
-    setAutoFullLeft(15);
+    setAutoFullLeft(10);
     onChangeScreenMode(target);
   };
 
   const resetAutoFullTimer = () => {
-    setAutoFullLeft(15);
+    setAutoFullLeft(10);
   };
 
   useEffect(() => {
-    setAutoFullLeft(15);
+    setAutoFullLeft(10);
   }, [screenMode, currentSong?.id, searchQuery, isPlaying, compact]);
 
-  // Silently auto-expand to full 16:9 after 15 seconds of inactivity on 'home' while playing
+  // Silently auto-expand to full 16:9 after 10 seconds of inactivity on 'home' while playing
   useEffect(() => {
     if (compact || screenMode !== 'home' || !currentSong || !isPlaying || showInAppSettings) return;
     if (autoFullLeft <= 0) {
@@ -855,7 +965,7 @@ export function TVPreviewStage({
       if (currentSong.sourceType === 'SERVER' && currentSong.mediaUrl.trim()) {
         pendingVideoTimeRef.current = elapsedRef.current;
       }
-      setAutoFullLeft(15);
+      setAutoFullLeft(10);
       onChangeScreenMode('player');
       return;
     }
@@ -885,7 +995,7 @@ export function TVPreviewStage({
     }
     if (elapsed >= currentSong.durationSec) {
       setElapsed(0);
-      if (inAppSettings.scoringEnabled) {
+      if (inAppSettings.scoringEnabled && currentSong.sourceType !== 'SOUNDCLOUD') {
         setScorePopup(82 + Math.floor(Math.random() * 19));
       }
       onNextSong();
@@ -896,7 +1006,7 @@ export function TVPreviewStage({
     const safeSec = Math.max(0, Math.min(currentSong?.durationSec ?? 240, nextSec));
     setElapsed(safeSec);
     elapsedRef.current = safeSec;
-    setAutoFullLeft(15);
+    setAutoFullLeft(10);
     if (videoRef.current) {
       videoRef.current.currentTime = safeSec;
     }
@@ -916,10 +1026,49 @@ export function TVPreviewStage({
           ? 'ALL'
           : pickerSource && pickerSource !== 'EFFECTS'
           ? pickerSource
-          : 'ALL'
+          : 'ALL',
+        activeSearchLang
       ),
-    [songs, searchQuery, pickerSource, inAppSettings.combinedSearch]
+    [songs, searchQuery, pickerSource, inAppSettings.combinedSearch, activeSearchLang]
   );
+
+  const searchSuggestions = useMemo(() => {
+    if (pickerSource === 'EFFECTS' || isSoundCloudUrl(searchQuery)) return [];
+    const scope = inAppSettings.combinedSearch
+      ? 'ALL'
+      : pickerSource === 'SERVER' || pickerSource === 'YOUTUBE' || pickerSource === 'SOUNDCLOUD'
+      ? pickerSource
+      : 'ALL';
+    return buildSearchSuggestions({
+      rawQuery: searchQuery,
+      sourceScope: scope,
+      localSongs: songs,
+      liveYtSongs: liveYtResults,
+      liveScSongs: liveScResults,
+      lang: activeSearchLang,
+      maxItems: 7,
+    });
+  }, [
+    searchQuery,
+    pickerSource,
+    inAppSettings.combinedSearch,
+    songs,
+    liveYtResults,
+    liveScResults,
+    activeSearchLang,
+  ]);
+
+  const applySearchSuggestion = (item: SearchSuggestionItem) => {
+    const nextQuery = item.query;
+    onChangeSearchQuery(nextQuery);
+    setSearchFocused(false);
+    setActiveSugIdx(-1);
+    if (item.source === 'YOUTUBE' || pickerSource === 'YOUTUBE') {
+      setYtSearchNonce((n) => n + 1);
+    } else if (item.source === 'SOUNDCLOUD' || pickerSource === 'SOUNDCLOUD') {
+      setScSearchNonce((n) => n + 1);
+    }
+  };
 
   const visibleEffects = useMemo(
     () => effects.filter((fx) => !(fx.kind === 'builtin' && fx.builtinId === 'none')),
@@ -1126,12 +1275,7 @@ export function TVPreviewStage({
                 {/* Main Karaoke App Icon (tap directly to open app) */}
                 <button
                   type="button"
-                  onClick={() => {
-                    setShowAppDrawer(false);
-                    setShowNetworkPanel(false);
-                    setPickerSource(null);
-                    onChangeScreenMode('home');
-                  }}
+                  onClick={launchAppWithSplash}
                   className="group flex flex-col items-center gap-2 focus:outline-none"
                   aria-label={`Mở ứng dụng ${appIcon.appName}`}
                 >
@@ -1279,37 +1423,76 @@ export function TVPreviewStage({
             >
               {/* LEFT SIDE: Original 3-tier layout (Search+Settings / Waiting Queue / KARAOKE+YOUTUBE) */}
               <div className="flex min-w-0 min-h-0 flex-col justify-between gap-2.5">
-                {/* TIER 1: Top-left ALWAYS-OPEN Search Input & Settings */}
-                <div className="flex items-center gap-2 min-w-0">
-                  <div className="relative flex flex-1 items-center">
+                {/* TIER 1: Top-left ALWAYS-OPEN Search Input & Settings + Live Suggestions */}
+                <div className="relative z-30 flex items-center gap-2 min-w-0">
+                  <div ref={searchBoxRef} className="relative flex flex-1 items-center">
                     <Search
                       size={14}
+                      data-ui-el-icon="search"
                       style={{ color: settings.accentColor }}
-                      className="pointer-events-none absolute left-3"
+                      className="pointer-events-none absolute left-3 z-10"
                     />
                     <input
                       ref={searchInputRef}
+                      data-ui-el="search"
                       type="text"
+                      spellCheck={false}
+                      autoCorrect="off"
+                      autoCapitalize="none"
                       value={searchQuery}
+                      onFocus={() => setSearchFocused(true)}
                       onChange={(e) => {
                         if (pickerSource === 'EFFECTS') setPickerSource(null);
+                        setSearchFocused(true);
+                        setActiveSugIdx(-1);
                         onChangeSearchQuery(e.target.value);
                       }}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter' && pickerSource === 'YOUTUBE') {
+                        if ((e.key === 'ArrowDown' || e.key === 'ArrowRight') && searchSuggestions.length > 0) {
                           e.preventDefault();
-                          if (isSoundCloudUrl(searchQuery)) {
-                            handleSubmitSoundCloudLink('play', searchQuery);
+                          setSearchFocused(true);
+                          setActiveSugIdx((prev) => (prev + 1) % searchSuggestions.length);
+                          return;
+                        }
+                        if ((e.key === 'ArrowUp' || e.key === 'ArrowLeft') && searchSuggestions.length > 0) {
+                          e.preventDefault();
+                          setSearchFocused(true);
+                          setActiveSugIdx((prev) =>
+                            prev <= 0 ? searchSuggestions.length - 1 : prev - 1
+                          );
+                          return;
+                        }
+                        if (e.key === 'Escape') {
+                          setSearchFocused(false);
+                          setActiveSugIdx(-1);
+                          return;
+                        }
+                        if (e.key === 'Enter') {
+                          if (searchFocused && activeSugIdx >= 0 && searchSuggestions[activeSugIdx]) {
+                            e.preventDefault();
+                            applySearchSuggestion(searchSuggestions[activeSugIdx]);
                             return;
                           }
-                          setYtSearchNonce((n) => n + 1);
-                        } else if (e.key === 'Enter' && pickerSource === 'SOUNDCLOUD') {
-                          e.preventDefault();
-                          if (isSoundCloudUrl(searchQuery)) {
-                            handleSubmitSoundCloudLink('play', searchQuery);
-                            return;
+                          const { corrected, didCorrect } = autoCorrectQuery(searchQuery, activeSearchLang);
+                          const finalQ = didCorrect ? corrected : searchQuery;
+                          if (didCorrect) onChangeSearchQuery(corrected);
+                          setSearchFocused(false);
+                          setActiveSugIdx(-1);
+                          if (pickerSource === 'YOUTUBE') {
+                            e.preventDefault();
+                            if (isSoundCloudUrl(finalQ)) {
+                              handleSubmitSoundCloudLink('play', finalQ);
+                              return;
+                            }
+                            setYtSearchNonce((n) => n + 1);
+                          } else if (pickerSource === 'SOUNDCLOUD') {
+                            e.preventDefault();
+                            if (isSoundCloudUrl(finalQ)) {
+                              handleSubmitSoundCloudLink('play', finalQ);
+                              return;
+                            }
+                            setScSearchNonce((n) => n + 1);
                           }
-                          setScSearchNonce((n) => n + 1);
                         }
                       }}
                       placeholder={
@@ -1331,7 +1514,10 @@ export function TVPreviewStage({
                     />
                     <button
                       type="button"
-                      onClick={handleSmartClear}
+                      onClick={() => {
+                        setActiveSugIdx(-1);
+                        handleSmartClear();
+                      }}
                       title={
                         pickerSource === 'SOUNDCLOUD' || pickerSource === 'EFFECTS'
                           ? 'Xóa từ khóa tìm kiếm'
@@ -1342,10 +1528,65 @@ export function TVPreviewStage({
                     >
                       <X size={13} />
                     </button>
+
+                    {/* Live Search Suggestions: Horizontal row of mini search-box columns matching exact search box width */}
+                    {searchFocused && searchSuggestions.length > 0 && (
+                      <div
+                        role="listbox"
+                        aria-label="Gợi ý tìm kiếm"
+                        className="absolute left-0 right-0 top-full z-[60] mt-1.5 flex items-center gap-1.5 overflow-x-auto pb-0.5"
+                      >
+                        {searchSuggestions.map((item, idx) => {
+                          const highlighted = idx === activeSugIdx;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              role="option"
+                              aria-selected={highlighted}
+                              title={item.subtitle ? `${item.label} — ${item.subtitle}` : item.label}
+                              onMouseDown={(e) => e.preventDefault()}
+                              onClick={() => applySearchSuggestion(item)}
+                              style={
+                                highlighted
+                                  ? {
+                                      boxShadow: `0 0 0 1.5px ${settings.accentColor}`,
+                                      backgroundColor: 'rgba(18, 22, 30, 0.96)',
+                                    }
+                                  : item.source === 'CORRECT'
+                                  ? {
+                                      boxShadow: '0 0 0 1px rgba(251, 191, 36, 0.55)',
+                                    }
+                                  : undefined
+                              }
+                              className="flex min-w-[105px] max-w-[180px] flex-1 shrink-0 items-center gap-1.5 rounded-lg bg-black/88 px-2.5 py-1.5 text-left ring-1 ring-white/20 backdrop-blur-md shadow-[0_6px_18px_rgba(0,0,0,0.65)] hover:bg-[#1C222E] hover:ring-white/35 transition"
+                            >
+                              {item.source === 'CORRECT' ? (
+                                <Search size={11} className="shrink-0 text-amber-400" />
+                              ) : item.source === 'YOUTUBE' ? (
+                                <Tv size={11} className="shrink-0 text-red-400" />
+                              ) : item.source === 'SOUNDCLOUD' ? (
+                                <Music2 size={11} className="shrink-0 text-orange-400" />
+                              ) : (
+                                <Mic size={11} className="shrink-0 text-amber-400" />
+                              )}
+                              <span
+                                className={`truncate text-[11px] font-medium leading-tight ${
+                                  item.source === 'CORRECT' ? 'text-amber-300' : 'text-white'
+                                }`}
+                              >
+                                {item.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
                   </div>
 
                   <button
                     type="button"
+                    data-ui-el="settingsBtn"
                     onClick={() => setShowInAppSettings(true)}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-black/60 px-3 py-1.5 text-xs font-medium text-slate-200 ring-1 ring-white/15 backdrop-blur-sm hover:bg-black/75 hover:text-white transition whitespace-nowrap shrink-0"
                   >
@@ -1448,33 +1689,55 @@ export function TVPreviewStage({
                             )}
                           </div>
                         )}
-                      {pickerSource === 'YOUTUBE' &&
-                        (liveYtLoading || liveYtError || liveYtFilteredCount > 0) && (
-                          <div className="flex items-center justify-between gap-2 px-1 text-[10px] shrink-0">
-                            {liveYtLoading ? (
-                              <span className="inline-flex items-center gap-1.5 text-slate-300">
-                                <Loader2 size={11} className="animate-spin text-red-400" />
-                                <span>Đang tìm & lọc video cho phép phát web...</span>
-                              </span>
-                            ) : liveYtError ? (
-                              <span className="text-amber-300/90 truncate">{liveYtError}</span>
-                            ) : (
-                              <span className="text-emerald-300/90 truncate">
-                                Đã lọc bỏ {liveYtFilteredCount} video bị chủ kênh chặn phát web
-                              </span>
-                            )}
-                          </div>
-                        )}
+                      {pickerSource === 'YOUTUBE' && (liveYtLoading || liveYtError) && (
+                        <div className="flex items-center justify-between gap-2 px-1 text-[10px] shrink-0">
+                          {liveYtLoading ? (
+                            <span className="inline-flex items-center gap-1.5 text-slate-300">
+                              <Loader2 size={11} className="animate-spin text-red-400" />
+                              <span>Đang tìm video YouTube...</span>
+                            </span>
+                          ) : (
+                            <span className="text-amber-300/90 truncate">{liveYtError}</span>
+                          )}
+                        </div>
+                      )}
                       <div className="flex-1 overflow-y-auto pr-1">
                       {(() => {
+                        const coreQ = searchMeta.coreQuery;
+                        const filterStrict = (items: DemoSong[]) => {
+                          if (!coreQ) {
+                            return items.map((s) => ({
+                              ...s,
+                              title: cleanSongTitle(s.title),
+                            }));
+                          }
+                          return items
+                            .map((s) => ({
+                              s,
+                              sc: scoreSongMatch(s, coreQ, activeSearchLang),
+                            }))
+                            .filter((x) => x.sc > 0)
+                            .sort((a, b) => b.sc - a.sc)
+                            .map((x) => ({
+                              ...x.s,
+                              title: cleanSongTitle(x.s.title),
+                            }));
+                        };
                         const scActiveList =
-                          liveScResults.length > 0 ? liveScResults : displayedSongs;
+                          liveScResults.length > 0
+                            ? filterStrict(liveScResults)
+                            : filterStrict(displayedSongs);
+                        const ytActiveList =
+                          liveYtResults.length > 0
+                            ? filterStrict(liveYtResults)
+                            : filterStrict(displayedSongs);
                         const activeList =
-                          pickerSource === 'YOUTUBE' && liveYtResults.length > 0
-                            ? liveYtResults
+                          pickerSource === 'YOUTUBE'
+                            ? ytActiveList
                             : pickerSource === 'SOUNDCLOUD'
                             ? scActiveList
-                            : displayedSongs;
+                            : filterStrict(displayedSongs);
+
                         if (activeList.length === 0) {
                           return (
                             <div className="flex h-full flex-col items-center justify-center gap-1 text-center text-xs text-slate-400">
@@ -1497,208 +1760,229 @@ export function TVPreviewStage({
                             </div>
                           );
                         }
-                        return null;
-                      })()}
-                      {pickerSource === 'SOUNDCLOUD' ? (
-                        <div className="divide-y divide-white/8 pb-1">
-                          {(liveScResults.length > 0 ? liveScResults : displayedSongs).map((song) => {
-                            const isQueued = queueIdSet.has(song.id);
-                            const isCurrent = currentSong?.id === song.id;
-                            return (
-                              <button
-                                key={song.id}
-                                type="button"
-                                onClick={() =>
-                                  !currentSong ? onPlaySong(song) : onAddToQueue(song)
-                                }
-                                title="Chạm để phát ngay (nếu trống) hoặc thêm vào chờ phát"
-                                style={
-                                  isCurrent
-                                    ? { backgroundColor: `${settings.accentColor}1A` }
-                                    : isQueued
-                                    ? { boxShadow: 'inset 2px 0 0 rgba(16,185,129,0.7)' }
-                                    : undefined
-                                }
-                                className="flex w-full items-center justify-between gap-2 py-1.5 px-1.5 text-left rounded hover:bg-white/5 transition group"
-                              >
-                                <div className="flex min-w-0 flex-1 items-center gap-2.5">
-                                  <SongMiniThumb
-                                    song={song}
-                                    wallpaperId={settings.wallpaperId}
-                                    customWallpaperUrl={settings.customWallpaperUrl}
-                                    className="w-12"
-                                  />
-                                  <div className="min-w-0 flex-1">
-                                    <div className="truncate text-[11px] font-medium text-white group-hover:underline leading-tight">
-                                      {song.title}
-                                    </div>
-                                    <div className="truncate text-[9px] text-slate-400 leading-tight mt-0.5">
-                                      {song.singer}
-                                    </div>
-                                  </div>
-                                </div>
 
-                                <span className="font-mono text-[10px] tabular-nums text-slate-400 shrink-0 pl-2">
-                                  {formatDuration(song.durationSec)}
-                                </span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      ) : pickerSource !== 'YOUTUBE' && displayedSongs.length === 0 ? null : (
-                        <div className={`grid grid-cols-2 ${compact ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-2 pb-1`}>
-                          {(pickerSource === 'YOUTUBE' && liveYtResults.length > 0
-                            ? liveYtResults
-                            : displayedSongs
-                          ).map((song) => (
-                            <SongCardThumb
-                              key={song.id}
-                              compact
-                              song={song}
-                              wallpaperId={settings.wallpaperId}
-                              customWallpaperUrl={settings.customWallpaperUrl}
-                              accentColor={settings.accentColor}
-                              isQueued={queueIdSet.has(song.id)}
-                              isCurrent={currentSong?.id === song.id}
-                              onAddToQueue={(s) =>
-                                !currentSong ? onPlaySong(s) : onAddToQueue(s)
-                              }
-                              onPlayNow={onPlaySong}
-                            />
-                          ))}
-                        </div>
-                      )}
+                        if (pickerSource === 'SOUNDCLOUD') {
+                          return (
+                            <div className="divide-y divide-white/8 pb-1">
+                              {activeList.map((song) => {
+                                const isQueued = queueIdSet.has(song.id);
+                                const isCurrent = currentSong?.id === song.id;
+                                return (
+                                  <button
+                                    key={song.id}
+                                    type="button"
+                                    onClick={() =>
+                                      !currentSong ? onPlaySong(song) : onAddToQueue(song)
+                                    }
+                                    title="Chạm để phát ngay (nếu trống) hoặc thêm vào chờ phát"
+                                    style={
+                                      isCurrent
+                                        ? { backgroundColor: `${settings.accentColor}1A` }
+                                        : isQueued
+                                        ? { boxShadow: 'inset 2px 0 0 rgba(16,185,129,0.7)' }
+                                        : undefined
+                                    }
+                                    className="flex w-full items-center justify-between gap-2 py-1.5 px-1.5 text-left rounded hover:bg-white/5 transition group"
+                                  >
+                                    <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                                      <SongMiniThumb
+                                        song={song}
+                                        wallpaperId={settings.wallpaperId}
+                                        customWallpaperUrl={settings.customWallpaperUrl}
+                                        className="w-12"
+                                      />
+                                      <div className="min-w-0 flex-1">
+                                        <div className="truncate text-[11px] font-medium text-white group-hover:underline leading-tight">
+                                          {song.title}
+                                        </div>
+                                        <div className="truncate text-[9px] text-slate-400 leading-tight mt-0.5">
+                                          {song.singer}
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    <span className="font-mono text-[10px] tabular-nums text-slate-400 shrink-0 pl-2">
+                                      {formatDuration(song.durationSec)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        }
+
+                        return (
+                          <div className={`grid grid-cols-2 ${compact ? 'sm:grid-cols-2' : 'sm:grid-cols-3'} gap-2 pb-1`}>
+                            {activeList.map((song) => (
+                              <SongCardThumb
+                                key={song.id}
+                                compact
+                                song={song}
+                                wallpaperId={settings.wallpaperId}
+                                customWallpaperUrl={settings.customWallpaperUrl}
+                                accentColor={settings.accentColor}
+                                isQueued={queueIdSet.has(song.id)}
+                                isCurrent={currentSong?.id === song.id}
+                                onAddToQueue={(s) =>
+                                  !currentSong ? onPlaySong(s) : onAddToQueue(s)
+                                }
+                                onPlayNow={onPlaySong}
+                              />
+                            ))}
+                          </div>
+                        );
+                      })()}
                       </div>
                     </div>
+                  )}
+
+                  {!showInAppSettings && (
+                    <VirtualKeyboardDock
+                      accentColor={settings.accentColor}
+                      embedded
+                      placement="catalog"
+                      scopeRef={tvFrameRef}
+                    />
                   )}
                 </div>
 
                 {/* TIER 3: Dynamic source buttons controlled by Settings -> visibleTabs (+ single optional HDD folder) */}
                 <div className="flex items-center gap-1.5 sm:gap-2">
-                  {inAppSettings.visibleTabs.karaoke && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPickerSource((prev) => {
-                          const next = prev === 'SERVER' ? null : 'SERVER';
-                          if (next === 'SERVER' && !searchQuery.trim()) {
-                            onChangeSearchQuery('KARAOKE ');
-                          }
-                          return next;
-                        });
-                      }}
-                      style={
-                        pickerSource === 'SERVER'
-                          ? {
-                              boxShadow: `0 0 0 2px ${settings.accentColor}`,
-                              backgroundColor: '#2B2014',
-                            }
-                          : { backgroundColor: '#1E1A16' }
-                      }
-                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
-                    >
-                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
-                        {t.tabKaraokeLabel}
-                      </span>
-                    </button>
-                  )}
+                  {inAppSettings.visibleTabs.karaoke && (() => {
+                    const tabColor = inAppSettings.tabColors?.karaoke || '#F59E0B';
+                    const active = pickerSource === 'SERVER';
+                    return (
+                      <button
+                        type="button"
+                        data-ui-el="tabKaraoke"
+                        onClick={() => {
+                          const next = pickerSource === 'SERVER' ? null : 'SERVER';
+                          setPickerSource(next);
+                          setSearchFocused(false);
+                          setActiveSugIdx(-1);
+                          onChangeSearchQuery('KARAOKE ');
+                        }}
+                        style={
+                          active
+                            ? {
+                                boxShadow: `0 0 0 2px ${tabColor}`,
+                                backgroundColor: `${tabColor}2E`,
+                              }
+                            : { backgroundColor: `${tabColor}14` }
+                        }
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
+                      >
+                        <Mic size={14} className="shrink-0" style={{ color: tabColor }} />
+                        <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
+                          {t.tabKaraokeLabel}
+                        </span>
+                      </button>
+                    );
+                  })()}
 
-                  {inAppSettings.visibleTabs.youtube && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPickerSource((prev) => {
-                          const next = prev === 'YOUTUBE' ? null : 'YOUTUBE';
-                          if (next === 'YOUTUBE' && !searchQuery.trim()) {
-                            onChangeSearchQuery('KARAOKE ');
+                  {inAppSettings.visibleTabs.youtube && (() => {
+                    const tabColor = inAppSettings.tabColors?.youtube || '#EF4444';
+                    const active = pickerSource === 'YOUTUBE';
+                    return (
+                      <button
+                        type="button"
+                        data-ui-el="tabYoutube"
+                        onClick={() => {
+                          const next = pickerSource === 'YOUTUBE' ? null : 'YOUTUBE';
+                          setPickerSource(next);
+                          setSearchFocused(false);
+                          setActiveSugIdx(-1);
+                          onChangeSearchQuery('KARAOKE ');
+                          if (next === 'YOUTUBE') {
+                            setLiveYtResults([]);
+                            setYtSearchNonce((n) => n + 1);
                           }
-                          return next;
-                        });
-                      }}
-                      style={
-                        pickerSource === 'YOUTUBE'
-                          ? {
-                              boxShadow: '0 0 0 2px #EF4444',
-                              backgroundColor: '#2E1618',
-                            }
-                          : { backgroundColor: '#241416' }
-                      }
-                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
-                    >
-                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
-                        {t.tabYoutubeLabel}
-                      </span>
-                    </button>
-                  )}
+                        }}
+                        style={
+                          active
+                            ? {
+                                boxShadow: `0 0 0 2px ${tabColor}`,
+                                backgroundColor: `${tabColor}2E`,
+                              }
+                            : { backgroundColor: `${tabColor}14` }
+                        }
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
+                      >
+                        <Tv size={14} className="shrink-0" style={{ color: tabColor }} />
+                        <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
+                          {t.tabYoutubeLabel}
+                        </span>
+                      </button>
+                    );
+                  })()}
 
-                  {inAppSettings.visibleTabs.soundcloud && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPickerSource((prev) => {
-                          const next = prev === 'SOUNDCLOUD' ? null : 'SOUNDCLOUD';
+                  {inAppSettings.visibleTabs.soundcloud && (() => {
+                    const tabColor = inAppSettings.tabColors?.soundcloud || '#F97316';
+                    const active = pickerSource === 'SOUNDCLOUD';
+                    return (
+                      <button
+                        type="button"
+                        data-ui-el="tabSoundcloud"
+                        onClick={() => {
+                          const next = pickerSource === 'SOUNDCLOUD' ? null : 'SOUNDCLOUD';
+                          setPickerSource(next);
+                          setSearchFocused(false);
+                          setActiveSugIdx(-1);
+                          onChangeSearchQuery('');
                           if (next === 'SOUNDCLOUD') {
-                            const stripped = searchQuery
-                              .replace(/\bkaraoke\b/gi, '')
-                              .replace(/\s+/g, ' ')
-                              .trimStart();
-                            if (stripped !== searchQuery) {
-                              onChangeSearchQuery(stripped);
-                            }
+                            setLiveScResults([]);
                             setScSearchNonce((n) => n + 1);
                           }
-                          return next;
-                        });
-                      }}
-                      style={
-                        pickerSource === 'SOUNDCLOUD'
-                          ? {
-                              boxShadow: '0 0 0 2px #F97316',
-                              backgroundColor: '#2D1A10',
-                            }
-                          : { backgroundColor: '#231710' }
-                      }
-                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
-                    >
-                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
-                        {t.tabSoundcloudLabel}
-                      </span>
-                    </button>
-                  )}
+                        }}
+                        style={
+                          active
+                            ? {
+                                boxShadow: `0 0 0 2px ${tabColor}`,
+                                backgroundColor: `${tabColor}2E`,
+                              }
+                            : { backgroundColor: `${tabColor}14` }
+                        }
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
+                      >
+                        <Music2 size={14} className="shrink-0" style={{ color: tabColor }} />
+                        <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
+                          {t.tabSoundcloudLabel}
+                        </span>
+                      </button>
+                    );
+                  })()}
 
-                  {inAppSettings.visibleTabs.effects && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPickerSource((prev) => {
-                          const next = prev === 'EFFECTS' ? null : 'EFFECTS';
-                          if (next === 'EFFECTS') {
-                            const stripped = searchQuery
-                              .replace(/\bkaraoke\b/gi, '')
-                              .replace(/\s+/g, ' ')
-                              .trimStart();
-                            if (stripped !== searchQuery) {
-                              onChangeSearchQuery(stripped);
-                            }
-                          }
-                          return next;
-                        });
-                      }}
-                      style={
-                        pickerSource === 'EFFECTS'
-                          ? {
-                              boxShadow: '0 0 0 2px #A855F7',
-                              backgroundColor: '#241633',
-                            }
-                          : { backgroundColor: '#1B1424' }
-                      }
-                      className="flex flex-1 items-center justify-center rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
-                    >
-                      <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
-                        {t.tabEffectsLabel}
-                      </span>
-                    </button>
-                  )}
+                  {inAppSettings.visibleTabs.effects && (() => {
+                    const tabColor = inAppSettings.tabColors?.effects || '#A855F7';
+                    const active = pickerSource === 'EFFECTS';
+                    return (
+                      <button
+                        type="button"
+                        data-ui-el="tabEffects"
+                        onClick={() => {
+                          const next = pickerSource === 'EFFECTS' ? null : 'EFFECTS';
+                          setPickerSource(next);
+                          setSearchFocused(false);
+                          setActiveSugIdx(-1);
+                          onChangeSearchQuery('');
+                        }}
+                        style={
+                          active
+                            ? {
+                                boxShadow: `0 0 0 2px ${tabColor}`,
+                                backgroundColor: `${tabColor}2E`,
+                              }
+                            : { backgroundColor: `${tabColor}14` }
+                        }
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 ring-1 ring-white/10 hover:brightness-110 transition focus:outline-none min-w-0"
+                      >
+                        <SlidersHorizontal size={14} className="shrink-0" style={{ color: tabColor }} />
+                        <span className="truncate font-display text-[10px] sm:text-xs font-bold tracking-tight text-white">
+                          {t.tabEffectsLabel}
+                        </span>
+                      </button>
+                    );
+                  })()}
 
                   {inAppSettings.customHddFolderName.trim() && (
                     <button
@@ -1719,7 +2003,10 @@ export function TVPreviewStage({
               {!compact && (
                 <div className="flex min-w-0 min-h-0 flex-col justify-between gap-2 rounded-xl bg-black/55 p-2.5 sm:p-3 ring-1 ring-white/10 backdrop-blur-sm">
                   {/* 16:9 Live TV Viewport (plays live YouTube / Server video / animated karaoke stage just like on TV; tap to expand full 16:9) */}
-                  <div className="group relative aspect-video shrink-0 overflow-hidden rounded-lg bg-[#07080B] ring-1 ring-white/10">
+                  <div
+                    data-ui-el="previewBox"
+                    className="group relative aspect-video shrink-0 overflow-hidden rounded-lg bg-[#07080B] ring-1 ring-white/10"
+                  >
                     {!currentSong ? (
                       videoPosterUrl ? (
                         <img
@@ -1792,7 +2079,7 @@ export function TVPreviewStage({
                         );
                       }
                       return isPlaying ? (
-                        <div className="relative h-full w-full bg-[#090C11]">
+                        <div className="relative h-full w-full overflow-hidden bg-[#090C11]">
                           {videoPosterUrl && (
                             <img
                               src={videoPosterUrl}
@@ -1804,7 +2091,7 @@ export function TVPreviewStage({
                             ref={ytFrameRef}
                             key={`mini-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
                             onLoad={(e) => handleYoutubeIframeLoad(e.currentTarget)}
-                            className="relative h-full w-full pointer-events-none"
+                            className="pointer-events-none absolute left-1/2 top-1/2 h-[146%] w-[146%] -translate-x-1/2 -translate-y-1/2"
                             src={`https://www.youtube-nocookie.com/embed/${
                               currentSong.youtubeId || 'Zzn9-ATB9aU'
                             }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1&vq=${
@@ -1830,17 +2117,28 @@ export function TVPreviewStage({
                         />
                       );
                     })() : currentSong.sourceType === 'SOUNDCLOUD' && isSoundCloudUrl(currentSong.mediaUrl) ? (
-                      <iframe
-                        key={`mini-sc-${currentSong.mediaUrl}-${replayToken}-${isPlaying ? 'p' : 's'}`}
-                        title={currentSong.title}
-                        className="h-full w-full border-0 pointer-events-none"
-                        allow="autoplay"
-                        src={`https://w.soundcloud.com/player/?url=${encodeURIComponent(
-                          currentSong.mediaUrl.trim()
-                        )}&color=%23f97316&auto_play=${
-                          isPlaying ? 'true' : 'false'
-                        }&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false&visual=true`}
-                      />
+                      <div className="relative h-full w-full overflow-hidden bg-black">
+                        <iframe
+                          key={`mini-sc-${currentSong.mediaUrl}-${replayToken}-${isPlaying ? 'p' : 's'}`}
+                          title={currentSong.title}
+                          className="pointer-events-none absolute inset-0 h-full w-full border-0 opacity-0"
+                          allow="autoplay"
+                          src={`https://w.soundcloud.com/player/?url=${encodeURIComponent(
+                            currentSong.mediaUrl.trim()
+                          )}&auto_play=${
+                            isPlaying ? 'true' : 'false'
+                          }&buying=false&liking=false&sharing=false&download=false&show_comments=false&show_playcount=false&show_user=false&show_artwork=false&show_reposts=false&show_teaser=false&hide_related=true&visual=false`}
+                        />
+                        <CleanSoundCloudStage
+                          title={currentSong.title}
+                          singer={currentSong.singer}
+                          artworkUrl={currentSong.thumbnailUrl}
+                          fallbackBackdropUrl={activeWallpaper ?? undefined}
+                          accentColor={inAppSettings.tabColors?.soundcloud || '#F97316'}
+                          isPlaying={isPlaying}
+                          compact
+                        />
+                      </div>
                     ) : currentSong.mediaUrl.trim() ? (
                       <div className="relative h-full w-full bg-black">
                         <video
@@ -2049,6 +2347,7 @@ export function TVPreviewStage({
                   <div className="grid grid-cols-6 gap-1.5 shrink-0">
                     <button
                       type="button"
+                      data-ui-el="ctrlPlay"
                       onClick={onTogglePlay}
                       style={{ backgroundColor: settings.accentColor }}
                       title={isPlaying ? 'Dừng' : 'Phát'}
@@ -2060,6 +2359,7 @@ export function TVPreviewStage({
 
                     <button
                       type="button"
+                      data-ui-el="ctrlNext"
                       onClick={onNextSong}
                       title="Qua bài"
                       aria-label="Qua bài"
@@ -2070,6 +2370,7 @@ export function TVPreviewStage({
 
                     <button
                       type="button"
+                      data-ui-el="ctrlReplay"
                       onClick={onReplay}
                       title="Phát lại từ đầu"
                       aria-label="Phát lại từ đầu"
@@ -2080,6 +2381,7 @@ export function TVPreviewStage({
 
                     <button
                       type="button"
+                      data-ui-el="ctrlVocal"
                       onClick={handleToggleVocalWithOsd}
                       disabled={currentSong?.sourceType !== 'SERVER'}
                       title={
@@ -2105,6 +2407,7 @@ export function TVPreviewStage({
 
                     <button
                       type="button"
+                      data-ui-el="ctrlVolDown"
                       onClick={handleVolumeDownWithOsd}
                       title="Giảm âm lượng"
                       aria-label="Giảm âm lượng"
@@ -2115,6 +2418,7 @@ export function TVPreviewStage({
 
                     <button
                       type="button"
+                      data-ui-el="ctrlVolUp"
                       onClick={handleVolumeUpWithOsd}
                       title="Tăng âm lượng"
                       aria-label="Tăng âm lượng"
@@ -2125,7 +2429,10 @@ export function TVPreviewStage({
                   </div>
 
                   {/* ALWAYS-VISIBLE NEXT-UP QUEUE BOX */}
-                  <div className="flex flex-1 min-h-0 flex-col rounded-lg bg-[#0B0D10]/85 p-2.5 ring-1 ring-white/10 overflow-hidden">
+                  <div
+                    data-ui-el="queueBox"
+                    className="flex flex-1 min-h-0 flex-col rounded-lg bg-[#0B0D10]/85 p-2.5 ring-1 ring-white/10 overflow-hidden"
+                  >
                     <div className="mb-1 flex items-center border-b border-white/10 pb-1 text-[11px]">
                       <span className="font-display font-semibold text-white truncate">
                         {t.nextUpTitle} ({queue.length})
@@ -2347,7 +2654,7 @@ export function TVPreviewStage({
                       </div>
                     )
                   ) : isPlaying ? (
-                    <div className="relative h-full w-full bg-[#090C11]">
+                    <div className="relative h-full w-full overflow-hidden bg-[#090C11]">
                       {videoPosterUrl && (
                         <img
                           src={videoPosterUrl}
@@ -2359,7 +2666,7 @@ export function TVPreviewStage({
                         ref={ytFrameRef}
                         key={`full-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
                         onLoad={(e) => handleYoutubeIframeLoad(e.currentTarget)}
-                        className="relative h-full w-full pointer-events-none"
+                        className="pointer-events-none absolute left-1/2 top-1/2 h-[128%] w-[128%] -translate-x-1/2 -translate-y-1/2"
                         src={`https://www.youtube-nocookie.com/embed/${
                           currentSong.youtubeId || 'Zzn9-ATB9aU'
                         }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
@@ -2404,13 +2711,21 @@ export function TVPreviewStage({
                   <iframe
                     key={`full-sc-${currentSong.mediaUrl}-${replayToken}-${isPlaying ? 'p' : 's'}`}
                     title={currentSong.title}
-                    className="h-full w-full border-0"
+                    className="pointer-events-none absolute inset-0 h-full w-full border-0 opacity-0"
                     allow="autoplay"
                     src={`https://w.soundcloud.com/player/?url=${encodeURIComponent(
                       currentSong.mediaUrl.trim()
-                    )}&color=%23f97316&auto_play=${
+                    )}&auto_play=${
                       isPlaying ? 'true' : 'false'
-                    }&hide_related=true&show_comments=false&show_user=true&show_reposts=false&show_teaser=false&visual=true`}
+                    }&buying=false&liking=false&sharing=false&download=false&show_comments=false&show_playcount=false&show_user=false&show_artwork=false&show_reposts=false&show_teaser=false&hide_related=true&visual=false`}
+                  />
+                  <CleanSoundCloudStage
+                    title={currentSong.title}
+                    singer={currentSong.singer}
+                    artworkUrl={currentSong.thumbnailUrl}
+                    fallbackBackdropUrl={activeWallpaper ?? undefined}
+                    accentColor={inAppSettings.tabColors?.soundcloud || '#F97316'}
+                    isPlaying={isPlaying}
                   />
                   <KaraokeEffectOverlay
                     effect={activeEffect}
@@ -2649,12 +2964,53 @@ export function TVPreviewStage({
               </div>
             </div>
           )}
-          {/* In-frame virtual keyboard for all inputs inside the TV Box screen */}
-          <VirtualKeyboardDock
-            accentColor={settings.accentColor}
-            embedded
-            scopeRef={tvFrameRef}
-          />
+          {/* In-frame virtual keyboard when fullscreen settings or non-home screen is active */}
+          {(showInAppSettings || screenMode !== 'home') && (
+            <VirtualKeyboardDock
+              accentColor={settings.accentColor}
+              embedded
+              placement="floating"
+              scopeRef={tvFrameRef}
+            />
+          )}
+
+          {/* Timed App Boot Splash with bottom-left version & new update notice */}
+          {appBootActive && screenMode !== 'boot' && (
+            <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#090B0F]">
+              <div className="flex flex-col items-center gap-3 px-6 text-center">
+                <SquareAppIcon config={appIcon} size={compact ? 56 : 72} />
+                <div className="font-display text-lg sm:text-xl font-bold text-white">
+                  {appIcon.appName || 'KaraokeBox Studio'}
+                </div>
+                <div className="h-1.5 w-52 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className="h-full rounded-full transition-all duration-100"
+                    style={{
+                      width: `${appBootProgress}%`,
+                      backgroundColor: settings.accentColor,
+                    }}
+                  />
+                </div>
+                <div className="text-xs text-slate-400 tabular-nums">
+                  {appBootRemSec > 0
+                    ? `Đang khởi động ứng dụng... (${appBootRemSec}s)`
+                    : 'Sẵn sàng!'}
+                </div>
+              </div>
+
+              {/* Bottom-left version & update notification */}
+              <div className="pointer-events-none absolute bottom-4 left-5 flex flex-col gap-0.5 text-left">
+                <div className="text-[11px] font-bold text-slate-200">
+                  Phiên bản: KBOX 3.68.8
+                </div>
+                {bootUpdateVersion && (
+                  <div className="text-[11px] font-bold text-amber-300">
+                    Cập nhật ứng dụng phiên bản mới VERSION {bootUpdateVersion}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </div>
 

@@ -352,6 +352,79 @@ class StreamResolverClient(
         }.getOrDefault(emptyList())
     }
 
+    /**
+     * Resolves a SoundCloud track permalink URL into a direct playable MP3/HLS audio URL
+     * for native Media3 ExoPlayer playback (avoids Android WebView iframe autoplay blocks).
+     */
+    suspend fun resolveSoundCloudStreamUrl(permalinkUrl: String): String? = withContext(Dispatchers.IO) {
+        val cleanUrl = permalinkUrl.trim()
+        if (!cleanUrl.startsWith("http")) return@withContext null
+
+        val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        var clientId = getSoundCloudClientId(false) ?: return@withContext null
+
+        fun callResolve(cid: String): Pair<Int, String?> {
+            val encoded = URLEncoder.encode(cleanUrl, "UTF-8")
+            val req = Request.Builder()
+                .url("https://api-v2.soundcloud.com/resolve?url=$encoded&client_id=$cid")
+                .header("User-Agent", ua)
+                .get()
+                .build()
+            return directClient.newCall(req).execute().use { res ->
+                res.code to (if (res.isSuccessful) res.body?.string() else null)
+            }
+        }
+
+        runCatching {
+            var (code, body) = callResolve(clientId)
+            if (code == 401 || code == 403) {
+                clientId = getSoundCloudClientId(true) ?: return@runCatching null
+                val retry = callResolve(clientId)
+                code = retry.first
+                body = retry.second
+            }
+            if (code !in 200..299 || body.isNullOrBlank()) return@runCatching null
+
+            val trackJson = JSONObject(body)
+            val trackAuth = trackJson.optString("track_authorization", "").trim()
+            val transcodings = trackJson.optJSONObject("media")?.optJSONArray("transcodings")
+                ?: return@runCatching null
+
+            // Prefer progressive MP3 first, fallback to HLS audio
+            var chosenUrl: String? = null
+            var fallbackHlsUrl: String? = null
+            for (i in 0 until transcodings.length()) {
+                val tc = transcodings.optJSONObject(i) ?: continue
+                val tcUrl = tc.optString("url", "").trim()
+                if (!tcUrl.startsWith("http")) continue
+                val protocol = tc.optJSONObject("format")?.optString("protocol", "").orEmpty()
+                if (protocol.equals("progressive", ignoreCase = true)) {
+                    chosenUrl = tcUrl
+                    break
+                } else if (fallbackHlsUrl == null && protocol.equals("hls", ignoreCase = true)) {
+                    fallbackHlsUrl = tcUrl
+                }
+            }
+            val targetTc = chosenUrl ?: fallbackHlsUrl ?: return@runCatching null
+            val sep = if (targetTc.contains("?")) "&" else "?"
+            val authPart = if (trackAuth.isNotEmpty()) {
+                "&track_authorization=${URLEncoder.encode(trackAuth, "UTF-8")}"
+            } else {
+                ""
+            }
+            val streamReq = Request.Builder()
+                .url("$targetTc${sep}client_id=$clientId$authPart")
+                .header("User-Agent", ua)
+                .get()
+                .build()
+            directClient.newCall(streamReq).execute().use { res ->
+                if (!res.isSuccessful) return@runCatching null
+                val sBody = res.body?.string() ?: return@runCatching null
+                JSONObject(sBody).optString("url", "").takeIf { it.startsWith("http") }
+            }
+        }.getOrNull()
+    }
+
     suspend fun resolveYoutubeStreamUrl(youtubeId: String): String? = withContext(Dispatchers.IO) {
         if (!youtubeIdRegex.matches(youtubeId) || !baseUrl.startsWith("http")) return@withContext null
         val request = Request.Builder()

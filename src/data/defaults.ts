@@ -4,6 +4,12 @@ import type {
   HomeTileConfig,
   IconGlyphKey,
 } from '../types';
+import {
+  autoCorrectQuery,
+  normalizeMultilingual,
+  scoreSongMatch,
+  type SearchLangCode,
+} from '../utils/smartSearch';
 
 export interface WallpaperPreset {
   id: string;
@@ -845,37 +851,51 @@ export function isKaraokeSong(song: DemoSong): boolean {
 export function searchSongsSmart(
   songs: DemoSong[],
   rawQuery: string,
-  sourceFilter: 'ALL' | 'SERVER' | 'YOUTUBE' | 'SOUNDCLOUD' = 'ALL'
-): { results: DemoSong[]; isKaraokePriority: boolean; coreQuery: string } {
-  const normalized = normalizeVietnamese(rawQuery);
+  sourceFilter: 'ALL' | 'SERVER' | 'YOUTUBE' | 'SOUNDCLOUD' = 'ALL',
+  lang: SearchLangCode = 'vi'
+): {
+  results: DemoSong[];
+  isKaraokePriority: boolean;
+  coreQuery: string;
+  correctedQuery: string;
+  didCorrect: boolean;
+} {
+  const { corrected, didCorrect } = autoCorrectQuery(rawQuery, lang);
+  const normalized = normalizeMultilingual(corrected, lang);
   const tokens = normalized.split(/\s+/).filter(Boolean);
   const isKaraokePriority = tokens.includes('karaoke');
   const coreTokens = tokens.filter((t) => t !== 'karaoke');
   const coreQuery = coreTokens.join(' ');
 
-  const filtered = songs.filter((song) => {
-    if (sourceFilter !== 'ALL' && song.sourceType !== sourceFilter) return false;
+  const scored: Array<{ song: DemoSong; score: number }> = [];
+  for (const song of songs) {
+    if (sourceFilter !== 'ALL' && song.sourceType !== sourceFilter) continue;
     if (!coreQuery) {
-      // When query is only "KARAOKE", prioritize strictly karaoke tracks (except when viewing SoundCloud tab)
-      if (isKaraokePriority && sourceFilter !== 'SOUNDCLOUD') return isKaraokeSong(song);
-      return true;
+      if (isKaraokePriority && sourceFilter !== 'SOUNDCLOUD' && !isKaraokeSong(song)) continue;
+      scored.push({ song, score: 1 });
+      continue;
     }
-    const hayTitle = normalizeVietnamese(song.title);
-    const hayInit = getInitialsSearch(song.title);
-    const haySinger = normalizeVietnamese(song.singer);
-    const hayCode = song.code.toLowerCase();
-    return (
-      hayTitle.includes(coreQuery) ||
-      hayInit.includes(coreQuery) ||
-      haySinger.includes(coreQuery) ||
-      hayCode.includes(coreQuery)
-    );
-  });
-
-  if (isKaraokePriority) {
-    filtered.sort((a, b) => Number(isKaraokeSong(b)) - Number(isKaraokeSong(a)));
+    const score = scoreSongMatch(song, coreQuery, lang);
+    if (score > 0) {
+      scored.push({ song, score });
+    }
   }
 
-  return { results: filtered, isKaraokePriority, coreQuery };
+  scored.sort((a, b) => {
+    if (isKaraokePriority) {
+      const kDiff = Number(isKaraokeSong(b.song)) - Number(isKaraokeSong(a.song));
+      if (kDiff !== 0) return kDiff;
+    }
+    if (b.score !== a.score) return b.score - a.score;
+    return (b.song.playCount || 0) - (a.song.playCount || 0);
+  });
+
+  return {
+    results: scored.map((entry) => entry.song),
+    isKaraokePriority,
+    coreQuery,
+    correctedQuery: corrected,
+    didCorrect,
+  };
 }
 

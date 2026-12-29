@@ -745,28 +745,61 @@ export default function App() {
             <div className="flex flex-wrap items-end justify-between gap-3">
               <div>
                 <h1 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
-                  Launcher Boot & Ứng dụng Karaoke Box
+                  {screenMode === 'boot' ? '1. Launcher Boot' : '2. Ứng dụng Karaoke Box'}
                 </h1>
                 <p className="mt-1 text-xs sm:text-sm text-slate-400">
-                  Màn hình điều khiển bên trái (Demo khung nhỏ) và màn hình giả lập TV Out bên phải (Banner TV / bài đang phát).
+                  {screenMode === 'boot'
+                    ? 'Màn hình khởi động tách riêng trước khi vào ứng dụng Karaoke.'
+                    : 'Giao diện chọn bài bên trái và màn hình xuất TV (HDMI Out) bên phải.'}
                 </p>
               </div>
-              <div className="flex items-center gap-3 text-xs text-slate-400 tabular-nums">
-                <span>{state.songs.filter((s) => s.sourceType === 'SERVER').length} Server</span>
-                <span aria-hidden="true">·</span>
-                <span>{state.songs.filter((s) => s.sourceType === 'YOUTUBE').length} YouTube</span>
-                <button
-                  type="button"
-                  onClick={() => setShowTvOut((v) => !v)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 transition whitespace-nowrap ${
-                    showTvOut
-                      ? 'bg-white/12 text-white ring-white/20'
-                      : 'bg-[#13161B] text-slate-300 ring-white/10 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  <Tv size={13} style={showTvOut ? { color: accent } : undefined} />
-                  <span>{showTvOut ? 'Ẩn TV Out' : 'Hiện TV Out'}</span>
-                </button>
+              <div className="flex items-center gap-2 text-xs text-slate-400 tabular-nums">
+                <div className="inline-flex items-center rounded-lg bg-[#13161B] p-1 ring-1 ring-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setScreenMode('boot')}
+                    style={
+                      screenMode === 'boot'
+                        ? { backgroundColor: accent, color: '#FFFFFF' }
+                        : undefined
+                    }
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition whitespace-nowrap ${
+                      screenMode === 'boot' ? '' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Launcher Boot
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (screenMode === 'boot') setScreenMode('home');
+                    }}
+                    style={
+                      screenMode !== 'boot'
+                        ? { backgroundColor: accent, color: '#FFFFFF' }
+                        : undefined
+                    }
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold transition whitespace-nowrap ${
+                      screenMode !== 'boot' ? '' : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Ứng dụng Karaoke
+                  </button>
+                </div>
+                {screenMode !== 'boot' && (
+                  <button
+                    type="button"
+                    onClick={() => setShowTvOut((v) => !v)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-medium ring-1 transition whitespace-nowrap ${
+                      showTvOut
+                        ? 'bg-white/12 text-white ring-white/20'
+                        : 'bg-[#13161B] text-slate-300 ring-white/10 hover:bg-white/10 hover:text-white'
+                    }`}
+                  >
+                    <Tv size={13} style={showTvOut ? { color: accent } : undefined} />
+                    <span>{showTvOut ? 'Ẩn TV Out' : 'Hiện TV Out'}</span>
+                  </button>
+                )}
               </div>
             </div>
 
