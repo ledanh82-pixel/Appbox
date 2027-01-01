@@ -533,12 +533,18 @@ export default function App() {
   const handleVolumeDown = useCallback(() => {
     const next = Math.max(0, volume - 5);
     setVolume(next);
+    window.dispatchEvent(
+      new CustomEvent('kbox-volume-osd', { detail: { volume: next } })
+    );
     notify(`Âm lượng: ${next}%`);
   }, [volume, notify]);
 
   const handleVolumeUp = useCallback(() => {
     const next = Math.min(100, volume + 5);
     setVolume(next);
+    window.dispatchEvent(
+      new CustomEvent('kbox-volume-osd', { detail: { volume: next } })
+    );
     notify(`Âm lượng: ${next}%`);
   }, [volume, notify]);
 
@@ -615,7 +621,11 @@ export default function App() {
           break;
         case 'VOLUME_SET':
           if (typeof cmd.volume === 'number') {
-            setVolume(Math.max(0, Math.min(100, Math.round(cmd.volume))));
+            const nextVol = Math.max(0, Math.min(100, Math.round(cmd.volume)));
+            setVolume(nextVol);
+            window.dispatchEvent(
+              new CustomEvent('kbox-volume-osd', { detail: { volume: nextVol } })
+            );
           }
           break;
         case 'TOGGLE_VOCAL':

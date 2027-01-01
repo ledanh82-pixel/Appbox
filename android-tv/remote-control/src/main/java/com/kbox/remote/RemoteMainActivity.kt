@@ -2,6 +2,7 @@ package com.kbox.remote
 
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -10,6 +11,7 @@ import android.view.Gravity
 import android.view.View
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -45,6 +47,8 @@ class RemoteMainActivity : AppCompatActivity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvNowPlaying: TextView
     private lateinit var tvVolumeBadge: TextView
+    private lateinit var ivThumb: ImageView
+    private var lastThumbUrl: String = ""
     private lateinit var btnTabYt: Button
     private lateinit var btnTabSc: Button
     private lateinit var btnTabQueue: Button
@@ -69,6 +73,7 @@ class RemoteMainActivity : AppCompatActivity() {
         tvStatus = findViewById(R.id.tvRemoteStatus)
         tvNowPlaying = findViewById(R.id.tvRemoteNowPlaying)
         tvVolumeBadge = findViewById(R.id.tvRemoteVolume)
+        ivThumb = findViewById(R.id.ivRemoteThumb)
         btnTabYt = findViewById(R.id.btnRemoteTabYt)
         btnTabSc = findViewById(R.id.btnRemoteTabSc)
         btnTabQueue = findViewById(R.id.btnRemoteTabQueue)
@@ -187,6 +192,11 @@ class RemoteMainActivity : AppCompatActivity() {
                         } else {
                             "Chưa có bài đang phát"
                         }
+                        val thumbUrl = resolveThumbUrl(cur)
+                        if (thumbUrl != lastThumbUrl) {
+                            lastThumbUrl = thumbUrl
+                            loadThumbnailAsync(thumbUrl)
+                        }
                         lastQueue = json.optJSONArray("queue") ?: JSONArray()
                         btnTabQueue.text = "Chờ (${lastQueue.length()})"
                         if (isQueueTab) renderQueueList()
@@ -200,6 +210,34 @@ class RemoteMainActivity : AppCompatActivity() {
                     tvStatus.text = "Chưa kết nối TV Box ($host) · Bấm Kết nối"
                     tvStatus.setTextColor(0xFFFBBF24.toInt())
                 }
+            }
+        }
+    }
+
+    private fun resolveThumbUrl(song: JSONObject?): String {
+        if (song == null) return ""
+        val direct = song.optString("thumbnailUrl").trim()
+        if (direct.isNotBlank()) return direct
+        val ytId = song.optString("youtubeId").trim()
+        if (ytId.length == 11) return "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
+        return ""
+    }
+
+    private fun loadThumbnailAsync(url: String) {
+        if (url.isBlank()) {
+            ivThumb.setImageDrawable(null)
+            return
+        }
+        ioPool.execute {
+            val bmp = runCatching {
+                val req = Request.Builder().url(url).get().build()
+                client.newCall(req).execute().use { res ->
+                    if (!res.isSuccessful) null
+                    else res.body?.byteStream()?.let { BitmapFactory.decodeStream(it) }
+                }
+            }.getOrNull()
+            mainHandler.post {
+                if (url == lastThumbUrl) ivThumb.setImageBitmap(bmp)
             }
         }
     }

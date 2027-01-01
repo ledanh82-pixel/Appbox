@@ -7,6 +7,7 @@ import android.view.Display
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
 import com.kbox.karaoke.R
 
@@ -52,6 +53,12 @@ class TvOutputPresentation(
         private set
     lateinit var scoreVerdict: TextView
         private set
+    lateinit var volumeOsd: LinearLayout
+        private set
+    lateinit var volumeValue: TextView
+        private set
+    lateinit var volumeProgress: ProgressBar
+        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -71,5 +78,8 @@ class TvOutputPresentation(
         scoreOverlay = findViewById(R.id.tvOutScoreOverlay)
         scoreValue = findViewById(R.id.tvOutScoreValue)
         scoreVerdict = findViewById(R.id.tvOutScoreVerdict)
+        volumeOsd = findViewById(R.id.tvOutVolumeOsd)
+        volumeValue = findViewById(R.id.tvOutVolumeValue)
+        volumeProgress = findViewById(R.id.pbOutVolumeOsd)
     }
 }

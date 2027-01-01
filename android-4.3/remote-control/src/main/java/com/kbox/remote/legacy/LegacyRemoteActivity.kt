@@ -3,6 +3,7 @@ package com.kbox.remote.legacy
 import android.app.Activity
 import android.app.AlertDialog
 import android.content.Context
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
@@ -10,6 +11,7 @@ import android.os.Looper
 import android.view.Gravity
 import android.widget.Button
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -38,6 +40,8 @@ class LegacyRemoteActivity : Activity() {
     private lateinit var tvStatus: TextView
     private lateinit var tvNowPlaying: TextView
     private lateinit var tvVolume: TextView
+    private lateinit var ivThumb: ImageView
+    private var lastThumbUrl = ""
     private lateinit var btnTabYt: Button
     private lateinit var btnTabSc: Button
     private lateinit var btnTabQueue: Button
@@ -62,6 +66,7 @@ class LegacyRemoteActivity : Activity() {
         tvStatus = findViewById(R.id.r43TvStatus)
         tvNowPlaying = findViewById(R.id.r43TvNowPlaying)
         tvVolume = findViewById(R.id.r43TvVolume)
+        ivThumb = findViewById(R.id.r43IvThumb)
         btnTabYt = findViewById(R.id.r43BtnTabYt)
         btnTabSc = findViewById(R.id.r43BtnTabSc)
         btnTabQueue = findViewById(R.id.r43BtnTabQueue)
@@ -171,9 +176,70 @@ class LegacyRemoteActivity : Activity() {
                 tvVolume.text = "Vol: ${json.optInt("volume", 80)}%"
                 val cur = json.optJSONObject("currentSong")
                 tvNowPlaying.text = if (cur != null) "Đang phát: ${cur.optString("title")}" else "Chưa có bài đang phát"
+                val thumbUrl = resolveThumbUrl(cur)
+                if (thumbUrl != lastThumbUrl) {
+                    lastThumbUrl = thumbUrl
+                    loadThumbAsync(thumbUrl)
+                }
                 lastQueue = json.optJSONArray("queue") ?: JSONArray()
                 btnTabQueue.text = "Chờ (${lastQueue.length()})"
                 if (isQueueTab) renderQueue()
+            }
+        }
+    }
+
+    private fun resolveThumbUrl(song: JSONObject?): String {
+        if (song == null) return ""
+        val direct = song.optString("thumbnailUrl").trim()
+        if (direct.isNotBlank()) return direct
+        val ytId = song.optString("youtubeId").trim()
+        if (ytId.length == 11) return "https://i.ytimg.com/vi/$ytId/hqdefault.jpg"
+        return ""
+    }
+
+    private fun loadThumbAsync(url: String) {
+        if (url.isBlank()) {
+            ivThumb.setImageDrawable(null)
+            return
+        }
+        ioPool.execute {
+            val bmp = runCatching {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                if (conn is javax.net.ssl.HttpsURLConnection) {
+                    runCatching {
+                        val ctx = javax.net.ssl.SSLContext.getInstance("TLS")
+                        ctx.init(null, null, null)
+                        val base = ctx.socketFactory
+                        conn.sslSocketFactory = object : javax.net.ssl.SSLSocketFactory() {
+                            private fun p(s: java.net.Socket): java.net.Socket {
+                                if (s is javax.net.ssl.SSLSocket) {
+                                    runCatching {
+                                        val ok = listOf("TLSv1.2", "TLSv1.1", "TLSv1").filter { it in s.supportedProtocols }
+                                        if (ok.isNotEmpty()) s.enabledProtocols = ok.toTypedArray()
+                                    }
+                                }
+                                return s
+                            }
+                            override fun getDefaultCipherSuites() = base.defaultCipherSuites
+                            override fun getSupportedCipherSuites() = base.supportedCipherSuites
+                            override fun createSocket(s: java.net.Socket?, h: String?, pt: Int, ac: Boolean) = p(base.createSocket(s, h, pt, ac))
+                            override fun createSocket(h: String?, pt: Int) = p(base.createSocket(h, pt))
+                            override fun createSocket(h: String?, pt: Int, lh: java.net.InetAddress?, lp: Int) = p(base.createSocket(h, pt, lh, lp))
+                            override fun createSocket(a: java.net.InetAddress?, pt: Int) = p(base.createSocket(a, pt))
+                            override fun createSocket(a: java.net.InetAddress?, pt: Int, la: java.net.InetAddress?, lp: Int) = p(base.createSocket(a, pt, la, lp))
+                        }
+                    }
+                }
+                try {
+                    conn.connectTimeout = 5000
+                    conn.readTimeout = 5000
+                    if (conn.responseCode in 200..299) BitmapFactory.decodeStream(conn.inputStream) else null
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            mainHandler.post {
+                if (url == lastThumbUrl) ivThumb.setImageBitmap(bmp)
             }
         }
     }

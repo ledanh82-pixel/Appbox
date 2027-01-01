@@ -8,6 +8,7 @@ import {
   Play,
   Square,
   Tv,
+  Volume1,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -68,6 +69,7 @@ export function TVOutMonitor({
   const [logoConfig, setLogoConfig] = useState<TvLogoOverlayConfig>(() =>
     loadTvLogoConfig()
   );
+  const [volumeOsd, setVolumeOsd] = useState<number | null>(null);
 
   useEffect(() => {
     const syncLogo = (ev: Event) => {
@@ -87,12 +89,24 @@ export function TVOutMonitor({
       const detail = (ev as CustomEvent<number | null>).detail;
       setScorePopup(typeof detail === 'number' ? detail : null);
     };
+    let volTimer: ReturnType<typeof setTimeout> | null = null;
+    const onVolumeOsd = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ volume?: number }>).detail;
+      if (typeof detail?.volume === 'number') {
+        setVolumeOsd(Math.max(0, Math.min(100, Math.round(detail.volume))));
+        if (volTimer) clearTimeout(volTimer);
+        volTimer = setTimeout(() => setVolumeOsd(null), 2200);
+      }
+    };
     window.addEventListener('kbox-inapp-settings-changed', syncSettings);
     window.addEventListener('kbox-score-popup', onScore);
+    window.addEventListener('kbox-volume-osd', onVolumeOsd);
     window.addEventListener('storage', syncSettings);
     return () => {
+      if (volTimer) clearTimeout(volTimer);
       window.removeEventListener('kbox-inapp-settings-changed', syncSettings);
       window.removeEventListener('kbox-score-popup', onScore);
+      window.removeEventListener('kbox-volume-osd', onVolumeOsd);
       window.removeEventListener('storage', syncSettings);
     };
   }, []);
@@ -452,6 +466,33 @@ export function TVOutMonitor({
             {/* Dynamic animated scoring stage overlay on TV Out */}
             {scorePopup !== null && (
               <ScoreStageOverlay score={scorePopup} compact />
+            )}
+
+            {/* Vertical right-edge Volume OSD mirrored onto HDMI TV Out */}
+            {volumeOsd !== null && (
+              <div className="pointer-events-none absolute right-3 top-1/2 z-40 -translate-y-1/2">
+                <div className="flex flex-col items-center gap-1.5 rounded-xl bg-[#0B0D10]/90 px-2 py-2.5 ring-1 ring-white/20 backdrop-blur-md shadow-2xl">
+                  <span className="font-mono text-[10px] font-bold tabular-nums text-white leading-none">
+                    {volumeOsd}%
+                  </span>
+                  <div className="relative h-24 w-1.5 overflow-hidden rounded-full bg-white/20">
+                    <div
+                      className="absolute inset-x-0 bottom-0 rounded-full transition-all duration-150"
+                      style={{
+                        height: `${volumeOsd}%`,
+                        backgroundColor: settings.accentColor,
+                      }}
+                    />
+                  </div>
+                  {volumeOsd <= 0 ? (
+                    <VolumeX size={13} className="shrink-0 text-slate-300" />
+                  ) : volumeOsd < 50 ? (
+                    <Volume1 size={13} className="shrink-0 text-white" />
+                  ) : (
+                    <Volume2 size={13} className="shrink-0 text-white" />
+                  )}
+                </div>
+              </div>
             )}
           </div>
         </div>

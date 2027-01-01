@@ -233,8 +233,16 @@ class MainActivity : AppCompatActivity() {
     private var remoteServer: KboxRemoteServer? = null
     private var scoreRollJob: Job? = null
 
+    private var rightClickCount = 0
+    private var lastRightClickMs = 0L
+
     private val hideVocalOsd = Runnable { tvVocalOsd.visibility = View.GONE }
-    private val hideVolumeOsd = Runnable { volumeOsd.visibility = View.GONE }
+    private val hideVolumeOsd = Runnable {
+        volumeOsd.visibility = View.GONE
+        tvPresentation?.let {
+            if (it.isShowing) it.volumeOsd.visibility = View.GONE
+        }
+    }
     private val hideScoreRunnable = Runnable {
         scoreRollJob?.cancel()
         if (::scoreOverlay.isInitialized) {
@@ -933,11 +941,21 @@ class MainActivity : AppCompatActivity() {
                 val cleanJs = """
                     (function() {
                       var id = 'kbox-clean-yt-style';
-                      if (document.getElementById(id)) return;
-                      var s = document.createElement('style');
-                      s.id = id;
-                      s.textContent = '.ytp-watermark,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-share-button,.ytp-watch-later-button,.ytp-youtube-button,.ytp-title-link,.ytp-pause-overlay,.ytp-endscreen-content,.ytp-ce-element,.ytp-copylink-button,.ytp-cards-button,.ytp-button[aria-label*="Share"],.ytp-button[aria-label*="Copy"],.ytp-button[aria-label*="Watch later"],a[href*="youtube.com"],a[href*="youtu.be"]{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}';
-                      (document.head || document.documentElement).appendChild(s);
+                      if (!document.getElementById(id)) {
+                        var s = document.createElement('style');
+                        s.id = id;
+                        s.textContent = '.ytp-watermark,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-share-button,.ytp-watch-later-button,.ytp-youtube-button,.ytp-title-link,.ytp-pause-overlay,.ytp-endscreen-content,.ytp-ce-element,.ytp-copylink-button,.ytp-cards-button,.ytp-button[aria-label*="Share"],.ytp-button[aria-label*="Copy"],.ytp-button[aria-label*="Watch later"],a[href*="youtube.com"],a[href*="youtu.be"]{display:none!important;opacity:0!important;visibility:hidden!important;pointer-events:none!important;}';
+                        (document.head || document.documentElement).appendChild(s);
+                      }
+                      if (!window.__kboxRightClickBound) {
+                        window.__kboxRightClickBound = true;
+                        document.addEventListener('contextmenu', function(e) {
+                          e.preventDefault();
+                          if (window.AndroidYT && typeof AndroidYT.onRightClick === 'function') {
+                            AndroidYT.onRightClick();
+                          }
+                        }, true);
+                      }
                     })();
                 """.trimIndent()
                 view?.evaluateJavascript(cleanJs, null)
@@ -1169,6 +1187,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         @JavascriptInterface
+        fun onRightClick() {
+            mainHandler.post { handleRightClickForSettings() }
+        }
+
+        @JavascriptInterface
         fun onError(code: Int) {
             mainHandler.post {
                 if (!isYoutubeMode) return@post
@@ -1390,8 +1413,37 @@ class MainActivity : AppCompatActivity() {
         homeLayout.requestFocus()
     }
 
+    private fun handleRightClickForSettings() {
+        val now = System.currentTimeMillis()
+        if (now - lastRightClickMs > 2500L) {
+            rightClickCount = 0
+        }
+        lastRightClickMs = now
+        rightClickCount++
+        if (rightClickCount >= 4) {
+            rightClickCount = 0
+            if (!isSettingsDialogOpen) {
+                showSettingsUpdateDialog(false)
+            }
+        }
+    }
+
+    override fun dispatchGenericMotionEvent(ev: MotionEvent): Boolean {
+        if (ev.action == MotionEvent.ACTION_BUTTON_PRESS &&
+            (ev.actionButton == MotionEvent.BUTTON_SECONDARY || (ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0)
+        ) {
+            handleRightClickForSettings()
+            return true
+        }
+        return super.dispatchGenericMotionEvent(ev)
+    }
+
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         if (ev.action == MotionEvent.ACTION_DOWN) {
+            if ((ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0) {
+                handleRightClickForSettings()
+                return true
+            }
             val kbVisible = ::customKeyboard.isInitialized && customKeyboard.visibility == View.VISIBLE
             val sugVisible = ::llSearchSuggestionsScroll.isInitialized && llSearchSuggestionsScroll.visibility == View.VISIBLE
             if (kbVisible || sugVisible || currentFocus === etSearch) {
@@ -2733,9 +2785,19 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showVolumeOsd(percent: Int) {
-        pbVolumeOsd.progress = percent
-        tvVolumeOsd.text = "$percent%"
+        val clamped = percent.coerceIn(0, 100)
+        pbVolumeOsd.progress = clamped
+        tvVolumeOsd.text = "$clamped%"
         volumeOsd.visibility = View.VISIBLE
+        volumeOsd.bringToFront()
+        tvPresentation?.let {
+            if (it.isShowing) {
+                it.volumeProgress.progress = clamped
+                it.volumeValue.text = "$clamped%"
+                it.volumeOsd.visibility = View.VISIBLE
+                it.volumeOsd.bringToFront()
+            }
+        }
         mainHandler.removeCallbacks(hideVolumeOsd)
         mainHandler.postDelayed(hideVolumeOsd, 2200)
     }

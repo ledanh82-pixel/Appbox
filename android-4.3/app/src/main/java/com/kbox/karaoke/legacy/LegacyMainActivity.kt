@@ -1,6 +1,7 @@
 package com.kbox.karaoke.legacy
 
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
@@ -11,7 +12,12 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
+import android.view.MotionEvent
 import android.view.View
+import android.net.http.SslError
+import android.webkit.JavascriptInterface
+import android.webkit.SslErrorHandler
+import android.webkit.WebChromeClient
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -67,6 +73,8 @@ class LegacyMainActivity : Activity() {
     private val hideScoreRunnable = Runnable { scoreOverlay.visibility = View.GONE }
     private var scoreTicks = 0
     private var finalScore = 92
+    private var rightClickCount = 0
+    private var lastRightClickMs = 0L
     private val random = Random()
 
     private val scoreRollRunnable = object : Runnable {
@@ -125,14 +133,61 @@ class LegacyMainActivity : Activity() {
         tvScoreVerdict = findViewById(R.id.l43TvScoreVerdict)
     }
 
+    @Suppress("DEPRECATION")
     private fun setupWebView() {
         val s = webPlayer.settings
         s.javaScriptEnabled = true
         s.domStorageEnabled = true
+        s.databaseEnabled = true
+        s.allowFileAccess = true
         s.loadWithOverviewMode = true
         s.useWideViewPort = true
         s.cacheMode = WebSettings.LOAD_NO_CACHE
-        webPlayer.webViewClient = WebViewClient()
+        s.setRenderPriority(WebSettings.RenderPriority.HIGH)
+        s.mediaPlaybackRequiresUserGesture = false
+        webPlayer.setLayerType(View.LAYER_TYPE_HARDWARE, null)
+        webPlayer.addJavascriptInterface(LegacyJsBridge(), "AndroidLegacy")
+        webPlayer.webChromeClient = WebChromeClient()
+        webPlayer.webViewClient = object : WebViewClient() {
+            override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                // Keep TLS secure — cancel unsafe cert and show user notice
+                handler?.cancel()
+                mainHandler.post {
+                    Toast.makeText(
+                        this@LegacyMainActivity,
+                        "WebView Android 4.3 gặp chứng chỉ SSL cũ — hãy bấm 'Mở YouTube ngoài' nếu video không tải.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+            }
+        }
+        webPlayer.loadDataWithBaseURL(
+            "https://localhost",
+            LegacyWebStageHelper.buildThumbnailStage("KBOX Karaoke 4.3", "Chế độ WebView tương thích Android 4.3 - 5.x", "", "SẴN SÀNG"),
+            "text/html",
+            "UTF-8",
+            null
+        )
+    }
+
+    private inner class LegacyJsBridge {
+        @JavascriptInterface
+        fun onRightClick() {
+            mainHandler.post { handleRightClickForSettings() }
+        }
+
+        @JavascriptInterface
+        fun openExternal(youtubeId: String) {
+            mainHandler.post {
+                val safeId = youtubeId.replace(Regex("[^A-Za-z0-9_-]"), "")
+                if (safeId.isBlank()) return@post
+                runCatching {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/watch?v=$safeId")))
+                }.onFailure {
+                    Toast.makeText(this@LegacyMainActivity, "Không tìm thấy ứng dụng YouTube trên TV Box.", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 
     private fun setupButtons() {
@@ -226,13 +281,17 @@ class LegacyMainActivity : Activity() {
 
         if (song.sourceType == "YOUTUBE" && song.youtubeId.isNotBlank()) {
             webPlayer.visibility = View.VISIBLE
-            val html = "<html><body style='margin:0;padding:0;background:#000'>" +
-                "<iframe style='width:100%;height:100%;border:0' src='https://www.youtube.com/embed/${song.youtubeId}?autoplay=1&rel=0&modestbranding=1' allowfullscreen></iframe>" +
-                "</body></html>"
+            val html = LegacyWebStageHelper.buildYoutubeCompatStage(song.youtubeId, song.title)
             webPlayer.loadDataWithBaseURL("https://www.youtube.com", html, "text/html", "UTF-8", null)
         } else if (song.sourceType == "SOUNDCLOUD") {
-            webPlayer.loadUrl("about:blank")
-            webPlayer.visibility = View.GONE
+            webPlayer.visibility = View.VISIBLE
+            webPlayer.loadDataWithBaseURL(
+                "https://soundcloud.com",
+                LegacyWebStageHelper.buildThumbnailStage(song.title, song.artist, "", "SOUNDCLOUD AUDIO"),
+                "text/html",
+                "UTF-8",
+                null
+            )
             ioPool.execute {
                 val streamUrl = httpClient.resolveSoundCloudStream(song.mediaUrl)
                 mainHandler.post {
@@ -295,18 +354,69 @@ class LegacyMainActivity : Activity() {
     }
 
     private fun adjustVolume(delta: Int) {
-        volumePct = (volumePct + delta).coerceIn(0, 100)
+        setVolumeAbsolute(volumePct + delta)
+    }
+
+    private fun setVolumeAbsolute(targetPct: Int) {
+        volumePct = targetPct.coerceIn(0, 100)
         val max = audioManager.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
         val target = ((volumePct / 100f) * max).toInt().coerceIn(0, max)
         audioManager.setStreamVolume(AudioManager.STREAM_MUSIC, target, 0)
 
         volOsdWrap.visibility = View.VISIBLE
+        volOsdWrap.bringToFront()
         tvVolOsdPct.text = "$volumePct%"
+        val maxHeightPx = (140f * resources.displayMetrics.density).toInt()
         val lp = volOsdFill.layoutParams
-        lp.height = (140 * volumePct / 100).coerceAtLeast(4)
+        lp.height = (maxHeightPx * volumePct / 100).coerceAtLeast(4)
         volOsdFill.layoutParams = lp
         mainHandler.removeCallbacks(hideVolRunnable)
         mainHandler.postDelayed(hideVolRunnable, 2200L)
+    }
+
+    private fun handleRightClickForSettings() {
+        val now = System.currentTimeMillis()
+        if (now - lastRightClickMs > 2500L) rightClickCount = 0
+        lastRightClickMs = now
+        rightClickCount++
+        if (rightClickCount >= 4) {
+            rightClickCount = 0
+            showLegacySettingsDialog()
+        }
+    }
+
+    private fun showLegacySettingsDialog() {
+        val options = arrayOf(
+            "IP điều khiển từ xa: ${getLanIp()}:8765",
+            "Tải lại danh sách YouTube mới nhất",
+            "Xem lại màn hình Load Bootloader",
+            "Xóa danh sách chờ phát"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Cài đặt KBOX 4.3")
+            .setItems(options) { _, which ->
+                when (which) {
+                    1 -> {
+                        activeTab = "YOUTUBE"
+                        loadFreshYoutube("")
+                    }
+                    2 -> startBootLoader()
+                    3 -> {
+                        queueList.clear()
+                        if (activeTab == "QUEUE") renderList()
+                    }
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        if (ev.action == MotionEvent.ACTION_DOWN && (ev.buttonState and MotionEvent.BUTTON_SECONDARY) != 0) {
+            handleRightClickForSettings()
+            return true
+        }
+        return super.dispatchTouchEvent(ev)
     }
 
     private fun triggerScoreAnimation() {
@@ -449,6 +559,7 @@ class LegacyMainActivity : Activity() {
             "NEXT" -> playNext()
             "VOLUME_UP" -> adjustVolume(5)
             "VOLUME_DOWN" -> adjustVolume(-5)
+            "VOLUME_SET" -> setVolumeAbsolute(payload.optInt("volume", 80))
             "REPLAY" -> currentSong?.let { playSong(it) }
         }
     }

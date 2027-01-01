@@ -1,4 +1,4 @@
-name: Build 3 KBOX APKs (Launcher Boot, App, Remote Control)
+name: Build BOTH Android 7+ AND Android 4.3-5 APKs (6 APKs Total)
 
 on:
   workflow_dispatch:
@@ -6,18 +6,21 @@ on:
       release_notes:
         description: 'Ghi chú bản cập nhật (hiện trên TV Box)'
         required: false
-        default: 'Cập nhật YouTube tự tải bài mới khi khởi động và tách 3 file APK.'
+        default: 'Cập nhật build song song Android 7+ và Android 4.3-5, Remote hiển thị thumbnail không preview video, WebView tương thích 4.3.'
   push:
     branches: [ main ]
     paths:
       - 'android-tv/**'
+      - 'android-4.3/**'
       - '.github/workflows/build-android-apk.yml'
 
 permissions:
   contents: write
 
 jobs:
-  build-all-apks:
+  # Job 1: Android 7.0 trở lên (API 24+) — 3 APK hiện đại
+  build-android-7-plus:
+    name: Build Android 7.0+ (3 APK)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -33,12 +36,11 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Set up Gradle
+      - name: Set up Gradle 8.10.2
         uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.10.2'
 
-      # Giữ cùng chữ ký debug keystore qua các lần build để cập nhật đè không xung đột chữ ký
       - name: Cache Android debug keystore
         uses: actions/cache@v4
         with:
@@ -46,7 +48,7 @@ jobs:
           key: kbox-debug-keystore-v1
           save-always: true
 
-      - name: Build 3 Separate APKs (Launcher Boot, Main App, Remote Control)
+      - name: Build 3 Android 7+ APKs
         run: |
           VERSION_CODE="${{ github.run_number }}"
           VERSION_NAME="1.0.${{ github.run_number }}"
@@ -55,9 +57,10 @@ jobs:
             -PversionName="$VERSION_NAME" \
             --stacktrace
           mkdir -p release-out
-          cp launcher-boot/build/outputs/apk/debug/launcher-boot-debug.apk release-out/KBoxLauncherBoot-latest.apk
+          cp launcher-boot/build/outputs/apk/debug/launcher-boot-debug.apk release-out/KBoxLauncherBoot-Android7Plus.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release-out/KBoxKaraokeTV-Android7Plus.apk
           cp app/build/outputs/apk/debug/app-debug.apk release-out/KBoxKaraokeTV-latest.apk
-          cp remote-control/build/outputs/apk/debug/remote-control-debug.apk release-out/KBoxRemoteControl-latest.apk
+          cp remote-control/build/outputs/apk/debug/remote-control-debug.apk release-out/KBoxRemoteControl-Android7Plus.apk
           ls -lh release-out/
 
       - name: Generate version.json for online OTA update
@@ -71,7 +74,7 @@ jobs:
           APK_URL="https://github.com/${{ github.repository }}/releases/download/latest-apk/KBoxKaraokeTV-latest.apk"
           RAW_NOTES="${INPUT_NOTES:-$COMMIT_MSG}"
           if [ -z "$RAW_NOTES" ]; then
-            RAW_NOTES="Bản cập nhật sửa lỗi và cải tiến."
+            RAW_NOTES="Bản cập nhật song song Android 7+ và Android 4.3-5."
           fi
           python3 - "$VERSION_CODE" "$VERSION_NAME" "$APK_URL" "$RAW_NOTES" "$UPDATED_AT" << 'EOF'
           import json, sys
@@ -87,37 +90,107 @@ jobs:
           EOF
           cat release-out/version.json
 
-      - name: Publish 3 APKs & version.json to GitHub Release
+      - name: Upload Android 7+ Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KBOX-Android7Plus-3APKs
+          path: |
+            android-tv/release-out/KBoxLauncherBoot-Android7Plus.apk
+            android-tv/release-out/KBoxKaraokeTV-Android7Plus.apk
+            android-tv/release-out/KBoxRemoteControl-Android7Plus.apk
+            android-tv/release-out/version.json
+
+  # Job 2: Android 4.3 - 5.x (API 18-22) — 3 APK bản nhẹ kèm WebView tương thích 4.3
+  build-android-43-to-5:
+    name: Build Android 4.3 - 5.x (3 APK)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: android-4.3
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Set up Gradle 7.6.4 (AGP 7.4.2 compatible for API 18)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '7.6.4'
+
+      - name: Cache Android debug keystore
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: kbox-debug-keystore-v1
+          save-always: true
+
+      - name: Build 3 Android 4.3-5 APKs
+        run: |
+          VERSION_CODE="${{ github.run_number }}"
+          VERSION_NAME="3.68.9.${{ github.run_number }}"
+          gradle :launcher-boot:assembleDebug :app:assembleDebug :remote-control:assembleDebug \
+            -PversionCode="$VERSION_CODE" \
+            -PversionName="$VERSION_NAME" \
+            --stacktrace
+          mkdir -p release-out
+          cp launcher-boot/build/outputs/apk/debug/launcher-boot-debug.apk release-out/KBoxLauncherBoot-Android43-5.apk
+          cp app/build/outputs/apk/debug/app-debug.apk release-out/KBoxKaraokeTV-Android43-5.apk
+          cp remote-control/build/outputs/apk/debug/remote-control-debug.apk release-out/KBoxRemoteControl-Android43-5.apk
+          ls -lh release-out/
+
+      - name: Upload Android 4.3-5 Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: KBOX-Android43-5-3APKs
+          path: |
+            android-4.3/release-out/KBoxLauncherBoot-Android43-5.apk
+            android-4.3/release-out/KBoxKaraokeTV-Android43-5.apk
+            android-4.3/release-out/KBoxRemoteControl-Android43-5.apk
+
+  # Job 3: Gộp phát hành đủ cả 6 APK lên GitHub Release latest-apk
+  publish-release:
+    name: Publish All 6 APKs to GitHub Release
+    needs: [ build-android-7-plus, build-android-43-to-5 ]
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Download Android 7+ APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: KBOX-Android7Plus-3APKs
+          path: dist-all
+
+      - name: Download Android 4.3-5 APKs
+        uses: actions/download-artifact@v4
+        with:
+          name: KBOX-Android43-5-3APKs
+          path: dist-all
+
+      - name: Copy OTA alias filename
+        run: |
+          cp dist-all/KBoxKaraokeTV-Android7Plus.apk dist-all/KBoxKaraokeTV-latest.apk
+          ls -lh dist-all/
+
+      - name: Publish 6 APKs & version.json
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: "KBOX Suite v1.0.${{ github.run_number }} (3 APK)"
+          name: "KBOX Suite v3.68.9.${{ github.run_number }} (Android 7+ & 4.3-5)"
           body: |
-            Gồm 3 file APK tách riêng:
-            - `KBoxLauncherBoot-latest.apk`: Màn hình Launcher Boot cho TV Box
-            - `KBoxKaraokeTV-latest.apk`: Ứng dụng KaraokeBox Studio chính trên TV Box
-            - `KBoxRemoteControl-latest.apk`: Ứng dụng điều khiển KBOX Remote Control trên điện thoại
+            ### 1. Bộ Android 7.0 trở lên (API 24+)
+            - `KBoxLauncherBoot-Android7Plus.apk`
+            - `KBoxKaraokeTV-Android7Plus.apk` (cũng có bản `KBoxKaraokeTV-latest.apk` cho OTA)
+            - `KBoxRemoteControl-Android7Plus.apk`
+
+            ### 2. Bộ Android 4.3 - 5.x (API 18 - 22, kèm WebView tương thích 4.3)
+            - `KBoxLauncherBoot-Android43-5.apk`
+            - `KBoxKaraokeTV-Android43-5.apk`
+            - `KBoxRemoteControl-Android43-5.apk`
           make_latest: "true"
-          files: |
-            android-tv/release-out/KBoxLauncherBoot-latest.apk
-            android-tv/release-out/KBoxKaraokeTV-latest.apk
-            android-tv/release-out/KBoxRemoteControl-latest.apk
-            android-tv/release-out/version.json
-
-      - name: Upload Launcher Boot APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: KBoxLauncherBoot-apk
-          path: android-tv/release-out/KBoxLauncherBoot-latest.apk
-
-      - name: Upload Main Karaoke App APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: KBoxKaraokeTV-apk
-          path: android-tv/release-out/KBoxKaraokeTV-latest.apk
-
-      - name: Upload Remote Control APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: KBoxRemoteControl-apk
-          path: android-tv/release-out/KBoxRemoteControl-latest.apk
+          files: dist-all/*

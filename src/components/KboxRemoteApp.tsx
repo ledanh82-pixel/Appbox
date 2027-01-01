@@ -76,6 +76,15 @@ function readInitialTargetFromUrl(): RemotePairingTarget | null {
   return loadRemoteTarget();
 }
 
+function getSongThumbUrl(song: DemoSong | null): string | null {
+  if (!song) return null;
+  if (song.thumbnailUrl && song.thumbnailUrl.trim()) return song.thumbnailUrl.trim();
+  if (song.sourceType === 'YOUTUBE' && song.youtubeId && song.youtubeId.trim()) {
+    return `https://i.ytimg.com/vi/${song.youtubeId.trim()}/hqdefault.jpg`;
+  }
+  return null;
+}
+
 export function KboxRemoteApp() {
   const [inAppSettings, setInAppSettings] = useState<InAppGeneralSettings>(() =>
     loadInAppGeneralSettings()
@@ -763,12 +772,84 @@ export function KboxRemoteApp() {
           )}
         </section>
 
-        {/* Queue Panel (Exact In-App "Bài phát tiếp theo") */}
+        {/* Right Column: In-App Thumbnail-Only Preview Stage (NO video) + Queue Panel */}
         <aside
           className={`min-h-0 flex-col border-l border-white/10 bg-[#0B0F15] ${
             mobilePanel === 'queue' ? 'flex' : 'hidden lg:flex'
           }`}
         >
+          {/* 16:9 Thumbnail-Only Song Preview (never plays video on Remote) */}
+          <div className="shrink-0 border-b border-white/10 bg-[#080B10] p-2.5">
+            <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#10141C] ring-1 ring-white/12 shadow-lg">
+              {(() => {
+                const thumbUrl = getSongThumbUrl(sharedState.currentSong);
+                const cur = sharedState.currentSong;
+                return (
+                  <>
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={cur?.title || 'Ảnh thu nhỏ bài hát'}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-[#121826] to-[#080B10] text-slate-400">
+                        <Music2 size={28} className="text-slate-500" />
+                        <span className="text-[11px] font-semibold">
+                          {cur ? 'Không có ảnh thu nhỏ' : 'TV đang chờ bài hát'}
+                        </span>
+                      </div>
+                    )}
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/35" />
+
+                    {/* Top badges */}
+                    <div className="pointer-events-none absolute left-2 top-2 right-2 flex items-center justify-between gap-1.5">
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white shadow ${
+                          cur?.sourceType === 'YOUTUBE'
+                            ? 'bg-red-600/90'
+                            : cur?.sourceType === 'SOUNDCLOUD'
+                            ? 'bg-orange-500/90'
+                            : cur
+                            ? 'bg-emerald-600/90'
+                            : 'bg-white/15'
+                        }`}
+                      >
+                        {cur ? cur.sourceType : 'CHỜ PHÁT'}
+                      </span>
+                      <span className="rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 ring-1 ring-white/15">
+                        Chỉ hiển thị ảnh
+                      </span>
+                    </div>
+
+                    {/* Paused indicator */}
+                    {cur && !sharedState.isPlaying && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                        <div className="inline-flex items-center gap-1 rounded-lg bg-black/80 px-2.5 py-1 text-[11px] font-extrabold text-amber-300 ring-1 ring-amber-400/40">
+                          <Pause size={12} />
+                          <span>TẠM DỪNG</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Bottom song info */}
+                    <div className="pointer-events-none absolute bottom-2 left-2.5 right-2.5">
+                      <div className="truncate text-xs font-bold text-white drop-shadow">
+                        {cur ? cur.title : 'Chưa phát bài nào trên TV'}
+                      </div>
+                      <div className="truncate text-[10px] text-slate-300 drop-shadow">
+                        {cur
+                          ? `${cur.singer || cur.sourceType} · Video đang phát trên TV`
+                          : 'Chọn bài bên cạnh để phát lên TV'}
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+
           <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-3 py-2.5">
             <div className="flex items-center gap-1.5">
               <ListMusic size={15} style={{ color: accentColor }} />

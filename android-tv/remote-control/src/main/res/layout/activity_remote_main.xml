@@ -53,40 +53,69 @@
             android:textStyle="bold" />
     </LinearLayout>
 
-    <!-- Now playing strip -->
-    <LinearLayout
+    <!-- Thumbnail-Only Preview Card (NO live video playback on Remote) -->
+    <FrameLayout
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:background="#111827"
-        android:gravity="center_vertical"
-        android:orientation="horizontal"
-        android:paddingStart="16dp"
-        android:paddingTop="8dp"
-        android:paddingEnd="16dp"
-        android:paddingBottom="8dp">
+        android:layout_height="156dp"
+        android:background="#090D16">
 
-        <TextView
-            android:id="@+id/tvRemoteNowPlaying"
-            android:layout_width="0dp"
+        <ImageView
+            android:id="@+id/ivRemoteThumb"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:contentDescription="Ảnh thu nhỏ bài hát"
+            android:scaleType="centerCrop" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_weight="1"
-            android:ellipsize="end"
-            android:maxLines="1"
-            android:text="Chưa có bài đang phát"
-            android:textColor="#E2E8F0"
-            android:textSize="12sp"
-            android:textStyle="bold" />
+            android:layout_gravity="bottom"
+            android:background="#B3000000"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="7dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="7dp">
+
+            <TextView
+                android:id="@+id/tvRemoteNowPlaying"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:maxLines="1"
+                android:text="Chưa có bài đang phát"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/tvRemoteVolume"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="8dp"
+                android:text="Âm lượng: 80%"
+                android:textColor="#FCD34D"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
 
         <TextView
-            android:id="@+id/tvRemoteVolume"
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:layout_marginStart="8dp"
-            android:text="Âm lượng: 80%"
+            android:layout_gravity="top|end"
+            android:layout_margin="8dp"
+            android:background="#B3000000"
+            android:paddingStart="7dp"
+            android:paddingTop="3dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="3dp"
+            android:text="Chỉ hiển thị ảnh thu nhỏ"
             android:textColor="#FCD34D"
-            android:textSize="11sp"
+            android:textSize="10sp"
             android:textStyle="bold" />
-    </LinearLayout>
+    </FrameLayout>
 
     <!-- Tabs -->
     <LinearLayout

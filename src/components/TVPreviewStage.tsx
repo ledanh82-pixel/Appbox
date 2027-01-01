@@ -898,12 +898,40 @@ export function TVPreviewStage({
     );
   };
 
+  const rightClickCountRef = useRef(0);
+  const rightClickTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
   useEffect(() => {
+    const onVolumeOsd = () => {
+      setShowVolumeOsd(true);
+      if (volumeOsdTimerRef.current) clearTimeout(volumeOsdTimerRef.current);
+      volumeOsdTimerRef.current = setTimeout(() => {
+        setShowVolumeOsd(false);
+      }, 2200);
+    };
+    window.addEventListener('kbox-volume-osd', onVolumeOsd);
     return () => {
+      window.removeEventListener('kbox-volume-osd', onVolumeOsd);
       if (vocalOsdTimerRef.current) clearTimeout(vocalOsdTimerRef.current);
       if (volumeOsdTimerRef.current) clearTimeout(volumeOsdTimerRef.current);
+      if (rightClickTimerRef.current) clearTimeout(rightClickTimerRef.current);
     };
   }, []);
+
+  const handleTvContextMenu = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (screenMode === 'boot') return;
+    e.preventDefault();
+    rightClickCountRef.current += 1;
+    if (rightClickTimerRef.current) clearTimeout(rightClickTimerRef.current);
+    if (rightClickCountRef.current >= 4) {
+      rightClickCountRef.current = 0;
+      setShowInAppSettings(true);
+      return;
+    }
+    rightClickTimerRef.current = setTimeout(() => {
+      rightClickCountRef.current = 0;
+    }, 2500);
+  };
 
   const triggerVolumeOsd = () => {
     setShowVolumeOsd(true);
@@ -1278,6 +1306,7 @@ export function TVPreviewStage({
         <div
           ref={tvFrameRef}
           data-tv-frame="true"
+          onContextMenu={handleTvContextMenu}
           className="relative aspect-video w-full overflow-hidden rounded-lg bg-[#090B0F] select-none"
         >
           {/* Background wallpaper */}
@@ -2394,32 +2423,6 @@ export function TVPreviewStage({
                       </div>
                     )}
 
-                    {/* Transient vertical Volume OSD slider on the right edge */}
-                    {showVolumeOsd && (
-                      <div className="pointer-events-none absolute right-2.5 top-1/2 z-20 -translate-y-1/2">
-                        <div className="flex flex-col items-center gap-2 rounded-xl bg-[#0B0D10]/85 px-2 py-2.5 ring-1 ring-white/20 backdrop-blur-sm shadow-xl">
-                          <span className="font-mono text-[10px] font-bold tabular-nums text-white leading-none">
-                            {volume}%
-                          </span>
-                          <div className="relative h-24 w-1.5 overflow-hidden rounded-full bg-white/20">
-                            <div
-                              className="absolute inset-x-0 bottom-0 rounded-full transition-all duration-150"
-                              style={{
-                                height: `${Math.max(0, Math.min(100, volume))}%`,
-                                backgroundColor: settings.accentColor,
-                              }}
-                            />
-                          </div>
-                          {volume <= 0 ? (
-                            <VolumeX size={13} className="shrink-0 text-slate-300" />
-                          ) : volume < 50 ? (
-                            <Volume1 size={13} className="shrink-0 text-white" />
-                          ) : (
-                            <Volume2 size={13} className="shrink-0 text-white" />
-                          )}
-                        </div>
-                      </div>
-                    )}
                   </div>
 
                   {/* Clean Seek Slider only (title/singer & 6-button bar hidden per user markup) */}
@@ -3137,6 +3140,32 @@ export function TVPreviewStage({
                   <span className="text-[11px] sm:text-xs font-bold tracking-wide text-amber-300">
                     (CẬP NHẬT ỨNG DỤNG {bootUpdateVersion})
                   </span>
+                )}
+              </div>
+            </div>
+          )}
+          {/* Frame-level vertical Volume OSD on the right edge (visible in home, player, and when triggered by KBOX Remote Control) */}
+          {showVolumeOsd && screenMode !== 'boot' && (
+            <div className="pointer-events-none absolute right-3 top-1/2 z-[60] -translate-y-1/2">
+              <div className="flex flex-col items-center gap-2 rounded-xl bg-[#0B0D10]/90 px-2.5 py-3 ring-1 ring-white/20 backdrop-blur-md shadow-2xl">
+                <span className="font-mono text-[11px] font-bold tabular-nums text-white leading-none">
+                  {volume}%
+                </span>
+                <div className="relative h-28 w-2 overflow-hidden rounded-full bg-white/20">
+                  <div
+                    className="absolute inset-x-0 bottom-0 rounded-full transition-all duration-150"
+                    style={{
+                      height: `${Math.max(0, Math.min(100, volume))}%`,
+                      backgroundColor: settings.accentColor,
+                    }}
+                  />
+                </div>
+                {volume <= 0 ? (
+                  <VolumeX size={14} className="shrink-0 text-slate-300" />
+                ) : volume < 50 ? (
+                  <Volume1 size={14} className="shrink-0 text-white" />
+                ) : (
+                  <Volume2 size={14} className="shrink-0 text-white" />
                 )}
               </div>
             </div>

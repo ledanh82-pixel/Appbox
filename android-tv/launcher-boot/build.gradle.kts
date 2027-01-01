@@ -12,7 +12,7 @@ android {
         val ciVersionName = (project.findProperty("versionName") as String?)?.takeIf { it.isNotBlank() } ?: "1.0.$ciVersionCode"
 
         applicationId = "com.kbox.launcher"
-        minSdk = 23
+        minSdk = 24
         targetSdk = 35
         versionCode = ciVersionCode
         versionName = ciVersionName
