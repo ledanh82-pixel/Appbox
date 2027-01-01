@@ -671,83 +671,23 @@ export function KboxRemoteApp() {
             mobilePanel === 'queue' ? 'min-h-0 flex-1 overflow-y-auto' : 'shrink-0'
           }`}
         >
-          {/* Exact 16:9 Thumbnail-Only Preview Stage (never plays video on Remote) */}
+          {/* Exact 16:9 Thumbnail-Only Preview Stage (no text overlays, no video) */}
           <div className="shrink-0 rounded-2xl bg-[#040608] p-1.5 ring-1 ring-white/12 shadow-2xl">
             <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#10141C]">
               {(() => {
                 const thumbUrl = getSongThumbUrl(sharedState.currentSong);
                 const cur = sharedState.currentSong;
-                return (
-                  <>
-                    {thumbUrl ? (
-                      <img
-                        src={thumbUrl}
-                        alt={cur?.title || 'Ảnh thu nhỏ bài hát'}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-[#121826] to-[#080B10] text-slate-400">
-                        <Music2 size={32} className="text-slate-500" />
-                        <span className="text-xs font-semibold">
-                          {cur ? 'Không có ảnh thu nhỏ' : 'TV đang chờ bài hát'}
-                        </span>
-                      </div>
-                    )}
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/35" />
-
-                    {/* Top-left KBOX + Source badge (mirrors In-App TV frame) */}
-                    <div className="pointer-events-none absolute left-2 top-2 right-2 flex items-center justify-between gap-1.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-amber-300 ring-1 ring-white/15">
-                          KBOX
-                        </span>
-                        <span
-                          className={`rounded-md px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white shadow ${
-                            cur?.sourceType === 'YOUTUBE'
-                              ? 'bg-red-600/90'
-                              : cur?.sourceType === 'SOUNDCLOUD'
-                              ? 'bg-orange-500/90'
-                              : cur
-                              ? 'bg-emerald-600/90'
-                              : 'bg-white/15'
-                          }`}
-                        >
-                          {cur ? cur.sourceType : 'CHỜ PHÁT'}
-                        </span>
-                      </div>
-                      <span className="rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 ring-1 ring-white/15">
-                        Chỉ hiển thị ảnh
-                      </span>
-                    </div>
-
-                    {/* Paused indicator */}
-                    {cur && !sharedState.isPlaying && (
-                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                        <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/80 px-3 py-1.5 text-xs font-extrabold text-amber-300 ring-1 ring-amber-400/40 shadow-xl">
-                          <Pause size={14} />
-                          <span>TẠM DỪNG</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Bottom song info strip */}
-                    <div className="pointer-events-none absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2">
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate text-xs sm:text-sm font-bold text-white drop-shadow">
-                          {cur ? cur.title : 'Chưa phát bài nào trên TV'}
-                        </div>
-                        <div className="truncate text-[10px] text-slate-300 drop-shadow">
-                          {cur
-                            ? `${cur.singer || cur.sourceType} · Đang phát video trên TV`
-                            : 'Chọn bài bên phải để phát lên TV'}
-                        </div>
-                      </div>
-                      <span className="shrink-0 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
-                        {sharedState.volume}%
-                      </span>
-                    </div>
-                  </>
+                return thumbUrl ? (
+                  <img
+                    src={thumbUrl}
+                    alt={cur?.title || ''}
+                    referrerPolicy="no-referrer"
+                    className="h-full w-full object-cover"
+                  />
+                ) : (
+                  <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#121826] to-[#080B10] text-slate-600">
+                    <Music2 size={36} />
+                  </div>
                 );
               })()}
             </div>
