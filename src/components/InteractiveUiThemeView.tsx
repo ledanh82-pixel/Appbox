@@ -226,7 +226,7 @@ export function InteractiveUiThemeView({
                 {/* Tier 2: Song Cards + Compact Floating Keyboard */}
                 <div className="relative flex flex-1 min-h-0 flex-col rounded-lg bg-black/50 p-1.5 ring-1 ring-white/10 overflow-hidden">
                   <div className="grid grid-cols-3 gap-1.5">
-                    {['Một Vòng VN', 'Hào Khí VN', 'Yêu Lại Từ Đầu', 'Con Đường Xưa', 'Nàng Thơ', 'Cắt Đôi Nỗi Sầu'].map(
+                    {['Tái Sinh', 'Hào Khí VN', 'Yêu Lại Từ Đầu', 'Con Đường Xưa', 'Nàng Thơ', 'Cắt Đôi Nỗi Sầu'].map(
                       (title) => (
                         <button
                           key={title}

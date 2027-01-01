@@ -190,26 +190,39 @@ async function filterEmbeddableVideos(
   return { results: accepted, filteredOutCount };
 }
 
-async function fetchYoutubeSearch(
-  query: string,
-  embedOnly = true
-): Promise<{ results: YoutubeSearchItem[]; filteredOutCount: number }> {
-  const key = `${query.toLowerCase()}::embed=${embedOnly ? 1 : 0}`;
-  const cached = searchCache.get(key);
-  if (cached && cached.expiresAt > Date.now()) {
-    return {
-      results: cached.results,
-      filteredOutCount: cached.filteredOutCount,
-    };
-  }
+function getFreshKaraokeQuery(seed = 0): string {
+  const year = new Date().getFullYear();
+  const pool = [
+    `karaoke nhạc trẻ mới nhất ${year}`,
+    `karaoke hit mới nhất ${year}`,
+    `karaoke tuyển chọn mới nhất ${year}`,
+    `karaoke ballad mới nhất ${year}`,
+    `karaoke bolero mới nhất ${year}`,
+    `karaoke remix mới nhất ${year}`,
+  ];
+  return pool[Math.abs(seed) % pool.length];
+}
 
+function isStaleDefaultSong(title: string): boolean {
+  const norm = title
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/đ/g, 'd');
+  return norm.includes('mot vong viet nam');
+}
+
+async function fetchYoutubeSearchRaw(
+  query: string,
+  sp?: string
+): Promise<YoutubeSearchItem[]> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 7500);
-
   try {
+    const spParam = sp ? `&sp=${encodeURIComponent(sp)}` : '';
     const url = `https://www.youtube.com/results?search_query=${encodeURIComponent(
       query
-    )}`;
+    )}${spParam}`;
     const response = await fetch(url, {
       signal: controller.signal,
       headers: {
@@ -222,26 +235,75 @@ async function fetchYoutubeSearch(
       throw new Error(`YouTube HTTP ${response.status}`);
     }
     const html = await response.text();
-    const candidates = extractVideosFromYtInitialData(html);
-
-    const { results, filteredOutCount } = embedOnly
-      ? await filterEmbeddableVideos(candidates, 18)
-      : { results: candidates.slice(0, 18), filteredOutCount: 0 };
-
-    if (searchCache.size >= MAX_CACHE_ENTRIES) {
-      const oldestKey = searchCache.keys().next().value;
-      if (oldestKey) searchCache.delete(oldestKey);
-    }
-    searchCache.set(key, {
-      expiresAt: Date.now() + CACHE_TTL_MS,
-      results,
-      filteredOutCount,
-    });
-
-    return { results, filteredOutCount };
+    return extractVideosFromYtInitialData(html);
   } finally {
     clearTimeout(timeout);
   }
+}
+
+async function fetchYoutubeSearch(
+  query: string,
+  embedOnly = true,
+  sortNew = false,
+  bypassCache = false
+): Promise<{ results: YoutubeSearchItem[]; filteredOutCount: number }> {
+  const key = `${query.toLowerCase()}::embed=${embedOnly ? 1 : 0}::new=${sortNew ? 1 : 0}`;
+  const cached = searchCache.get(key);
+  if (!bypassCache && cached && cached.expiresAt > Date.now()) {
+    return {
+      results: cached.results,
+      filteredOutCount: cached.filteredOutCount,
+    };
+  }
+
+  // When loading default fresh feed, prefer uploads from this week (EgIIAw==) then this month (EgIIBA==)
+  let candidates = sortNew
+    ? await fetchYoutubeSearchRaw(query, 'EgIIAw==')
+    : await fetchYoutubeSearchRaw(query);
+
+  if (sortNew) {
+    candidates = candidates.filter((item) => !isStaleDefaultSong(item.title));
+    if (candidates.length < 10) {
+      const monthItems = (await fetchYoutubeSearchRaw(query, 'EgIIBA==')).filter(
+        (item) => !isStaleDefaultSong(item.title)
+      );
+      const seen = new Set(candidates.map((c) => c.youtubeId));
+      for (const item of monthItems) {
+        if (!seen.has(item.youtubeId)) {
+          seen.add(item.youtubeId);
+          candidates.push(item);
+        }
+      }
+    }
+    if (candidates.length < 8) {
+      const fallback = (await fetchYoutubeSearchRaw(query)).filter(
+        (item) => !isStaleDefaultSong(item.title)
+      );
+      const seen = new Set(candidates.map((c) => c.youtubeId));
+      for (const item of fallback) {
+        if (!seen.has(item.youtubeId)) {
+          seen.add(item.youtubeId);
+          candidates.push(item);
+        }
+      }
+    }
+  }
+
+  const { results, filteredOutCount } = embedOnly
+    ? await filterEmbeddableVideos(candidates, 18)
+    : { results: candidates.slice(0, 18), filteredOutCount: 0 };
+
+  if (searchCache.size >= MAX_CACHE_ENTRIES) {
+    const oldestKey = searchCache.keys().next().value;
+    if (oldestKey) searchCache.delete(oldestKey);
+  }
+  searchCache.set(key, {
+    expiresAt: Date.now() + CACHE_TTL_MS,
+    results,
+    filteredOutCount,
+  });
+
+  return { results, filteredOutCount };
 }
 
 interface SoundCloudSearchItem {
@@ -383,15 +445,43 @@ async function startServer() {
 
   app.get('/api/youtube/search', async (req, res) => {
     const raw = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    const safeQuery = (raw || 'karaoke viet nam hay nhat').slice(0, 120);
+    const normRaw = raw
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd');
+    const isGeneric =
+      !raw ||
+      normRaw === 'karaoke' ||
+      normRaw === 'karaoke viet nam hay nhat';
+    const sortNew = req.query.sort === 'new' || isGeneric;
+    const bypassCache = req.query.fresh === '1';
+    const seedParam = Number(req.query.seed);
+    const freshIdx = Number.isFinite(seedParam)
+      ? Math.abs(Math.floor(seedParam))
+      : Math.floor(Date.now() / (60 * 1000));
+    const safeQuery = (isGeneric ? getFreshKaraokeQuery(freshIdx) : raw).slice(
+      0,
+      120
+    );
     const embedOnly = req.query.embedOnly !== '0';
 
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     try {
       const { results, filteredOutCount } = await fetchYoutubeSearch(
         safeQuery,
-        embedOnly
+        embedOnly,
+        sortNew,
+        bypassCache
       );
-      res.json({ query: safeQuery, results, filteredOutCount, embedOnly });
+      res.json({
+        query: safeQuery,
+        results,
+        filteredOutCount,
+        embedOnly,
+        sortNew,
+        fresh: bypassCache,
+      });
     } catch (err) {
       const message =
         err instanceof Error ? err.message : 'Không thể tìm kiếm YouTube lúc này.';

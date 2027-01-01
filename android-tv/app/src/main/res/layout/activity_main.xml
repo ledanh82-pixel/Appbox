@@ -432,41 +432,49 @@
                     android:textStyle="bold"
                     android:visibility="gone" />
 
-                <!-- Transient bottom Volume OSD (5% steps) -->
+                <!-- Transient vertical Volume OSD on right edge (5% steps) -->
                 <LinearLayout
                     android:id="@+id/volumeOsd"
-                    android:layout_width="210dp"
+                    android:layout_width="36dp"
                     android:layout_height="wrap_content"
-                    android:layout_gravity="bottom|center_horizontal"
-                    android:layout_marginBottom="12dp"
+                    android:layout_gravity="end|center_vertical"
+                    android:layout_marginEnd="10dp"
                     android:background="#D90B0D10"
-                    android:gravity="center_vertical"
-                    android:orientation="horizontal"
-                    android:paddingStart="12dp"
-                    android:paddingTop="8dp"
-                    android:paddingEnd="12dp"
-                    android:paddingBottom="8dp"
+                    android:gravity="center_horizontal"
+                    android:orientation="vertical"
+                    android:paddingStart="6dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="6dp"
+                    android:paddingBottom="10dp"
                     android:visibility="gone">
-
-                    <ProgressBar
-                        android:id="@+id/pbVolumeOsd"
-                        style="?android:attr/progressBarStyleHorizontal"
-                        android:layout_width="0dp"
-                        android:layout_height="6dp"
-                        android:layout_weight="1"
-                        android:max="100"
-                        android:progress="80"
-                        android:progressTint="@color/kbox_accent" />
 
                     <TextView
                         android:id="@+id/tvVolumeOsd"
-                        android:layout_width="42dp"
+                        android:layout_width="wrap_content"
                         android:layout_height="wrap_content"
-                        android:gravity="end"
+                        android:gravity="center"
                         android:text="80%"
                         android:textColor="@color/kbox_text"
-                        android:textSize="12sp"
+                        android:textSize="10sp"
                         android:textStyle="bold" />
+
+                    <FrameLayout
+                        android:layout_width="18dp"
+                        android:layout_height="96dp"
+                        android:layout_marginTop="8dp"
+                        android:layout_marginBottom="4dp">
+
+                        <ProgressBar
+                            android:id="@+id/pbVolumeOsd"
+                            style="?android:attr/progressBarStyleHorizontal"
+                            android:layout_width="90dp"
+                            android:layout_height="6dp"
+                            android:layout_gravity="center"
+                            android:max="100"
+                            android:progress="80"
+                            android:progressTint="@color/kbox_accent"
+                            android:rotation="-90" />
+                    </FrameLayout>
                 </LinearLayout>
             </FrameLayout>
 
@@ -859,25 +867,6 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top"
-            android:background="#66000000"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp">
-
-            <TextView
-                android:id="@+id/tvScoreTickerTop"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:singleLine="true"
-                android:text="★ CHẤM ĐIỂM KARAOKE • CHÚC MỪNG BẠN • TUYỆT VỜI ★"
-                android:textColor="#FDE68A"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-        </FrameLayout>
-
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -912,30 +901,11 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="XUẤT SẮC!"
+                android:text="ĐANG CHẤM ĐIỂM..."
                 android:textColor="#38BDF8"
                 android:textSize="13sp"
                 android:textStyle="bold" />
         </LinearLayout>
-
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:background="#66000000"
-            android:paddingTop="6dp"
-            android:paddingBottom="6dp">
-
-            <TextView
-                android:id="@+id/tvScoreTickerBottom"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:singleLine="true"
-                android:text="★ CHẤM ĐIỂM KARAOKE • CHÚC MỪNG BẠN • TUYỆT VỜI ★"
-                android:textColor="#FFFFFF"
-                android:textSize="13sp"
-                android:textStyle="bold" />
-        </FrameLayout>
     </FrameLayout>
 
     <!-- Standby Sleep Screen -->
@@ -976,58 +946,114 @@
 
     <!-- Boot Splash follows -->
 
-    <!-- Timed App Boot Splash with bottom-left version & new update notification -->
+    <!-- Pre-App Boot Loader with top-left emblem & data-loading notice and bottom-left version/update banner -->
     <FrameLayout
         android:id="@+id/bootSplashOverlay"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:background="#090B0F"
+        android:background="#06090F"
         android:clickable="true"
         android:elevation="30dp"
         android:focusable="true"
         android:visibility="visible">
 
+        <!-- Understated centered brand watermark -->
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center"
+            android:alpha="0.20"
             android:gravity="center"
-            android:orientation="vertical"
-            android:padding="24dp">
-
-            <ImageView
-                android:layout_width="64dp"
-                android:layout_height="64dp"
-                android:contentDescription="@null"
-                android:src="@drawable/ic_kbox_launcher" />
+            android:orientation="vertical">
 
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="14dp"
-                android:text="KaraokeBox Studio"
+                android:letterSpacing="0.25"
+                android:text="KBOX"
                 android:textColor="#FFFFFF"
-                android:textSize="22sp"
+                android:textSize="48sp"
                 android:textStyle="bold" />
 
-            <ProgressBar
-                android:id="@+id/pbBootSplash"
-                style="?android:attr/progressBarStyleHorizontal"
-                android:layout_width="220dp"
-                android:layout_height="6dp"
-                android:layout_marginTop="16dp"
-                android:max="100"
-                android:progress="0"
-                android:progressTint="#F59E0B" />
-
             <TextView
-                android:id="@+id/tvBootSplashStatus"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
-                android:text="Đang khởi động ứng dụng..."
+                android:layout_marginTop="2dp"
+                android:letterSpacing="0.3"
+                android:text="KARAOKEBOX STUDIO"
                 android:textColor="#94A3B8"
-                android:textSize="12sp" />
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Top-left image emblem + "Đang truy cập vào dữ liệu..." status card -->
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="top|start"
+            android:layout_marginStart="20dp"
+            android:layout_marginTop="18dp"
+            android:background="#B30D131D"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="10dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="10dp">
+
+            <FrameLayout
+                android:layout_width="50dp"
+                android:layout_height="50dp">
+
+                <ImageView
+                    android:layout_width="46dp"
+                    android:layout_height="46dp"
+                    android:layout_gravity="center"
+                    android:contentDescription="@null"
+                    android:src="@drawable/ic_kbox_launcher" />
+
+                <ProgressBar
+                    style="?android:attr/progressBarStyleSmall"
+                    android:layout_width="16dp"
+                    android:layout_height="16dp"
+                    android:layout_gravity="bottom|end"
+                    android:indeterminate="true"
+                    android:indeterminateTint="#F59E0B" />
+            </FrameLayout>
+
+            <LinearLayout
+                android:layout_width="220dp"
+                android:layout_height="wrap_content"
+                android:layout_marginStart="12dp"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="Đang truy cập vào dữ liệu..."
+                    android:textColor="#FFFFFF"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <ProgressBar
+                    android:id="@+id/pbBootSplash"
+                    style="?android:attr/progressBarStyleHorizontal"
+                    android:layout_width="match_parent"
+                    android:layout_height="5dp"
+                    android:layout_marginTop="6dp"
+                    android:max="100"
+                    android:progress="0"
+                    android:progressTint="#F59E0B" />
+
+                <TextView
+                    android:id="@+id/tvBootSplashStatus"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="4dp"
+                    android:text="Đang đồng bộ hệ thống..."
+                    android:textColor="#CBD5E1"
+                    android:textSize="10sp" />
+            </LinearLayout>
         </LinearLayout>
 
         <!-- Bottom-left version & new update notice -->
@@ -1037,14 +1063,20 @@
             android:layout_gravity="bottom|start"
             android:layout_marginStart="20dp"
             android:layout_marginBottom="18dp"
-            android:orientation="vertical">
+            android:background="#80000000"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingTop="6dp"
+            android:paddingEnd="12dp"
+            android:paddingBottom="6dp">
 
             <TextView
                 android:id="@+id/tvSplashVersion"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="Phiên bản: KBOX 3.68.8"
-                android:textColor="#E2E8F0"
+                android:text="KBOX 3.68.9"
+                android:textColor="#F1F5F9"
                 android:textSize="12sp"
                 android:textStyle="bold" />
 
@@ -1052,7 +1084,7 @@
                 android:id="@+id/tvSplashUpdate"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="2dp"
+                android:layout_marginStart="6dp"
                 android:text=""
                 android:textColor="#FCD34D"
                 android:textSize="12sp"

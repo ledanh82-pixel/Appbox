@@ -1,0 +1,18 @@
+{
+  "name": "KBOX Remote Control",
+  "short_name": "KBOX Remote",
+  "description": "Ứng dụng điều khiển và chọn bài từ xa cho KBOX Karaoke TV qua mã QR.",
+  "start_url": "/remote",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090C11",
+  "theme_color": "#090C11",
+  "icons": [
+    {
+      "src": "/favicon.ico",
+      "sizes": "64x64 32x32 24x24 16x16",
+      "type": "image/x-icon"
+    }
+  ]
+}

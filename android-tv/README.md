@@ -1,18 +1,55 @@
-# KBox Karaoke TV (Native Android · Sạch Logo & Quảng Cáo)
+# Hướng dẫn xuất 3 file APK KBOX
 
-Dự án Android TV gốc viết bằng **Kotlin + Jetpack Media3 ExoPlayer** để phát trực tiếp video Server (Dual-Track Beat/Lời), YouTube (qua server giải mã URL sạch) và SoundCloud **hoàn toàn không logo YouTube, không nút "Video khác", không quảng cáo WebView**.
+Thư mục `android-tv/` đã được tách sẵn thành **3 module độc lập** để build thành **3 file APK riêng biệt**:
 
-## Cách lấy file `.apk` tự động trên GitHub (không cần cài Android Studio)
-1. Trong Google AI Studio, bấm **GitHub** → nhập **Commit message** → bấm **Push changes to GitHub**.
-2. Mở kho GitHub `ledanh82-pixel/Appbox` → chuyển sang tab **Actions**.
-3. Chọn workflow **Build Android TV APK** (có thể bấm **Run workflow** để chạy lại bất kỳ lúc nào).
-4. Khi chạy xong (màu xanh), cuộn xuống mục **Artifacts** và tải về **KBoxKaraokeTV-debug-apk** (giải nén ra file `app-debug.apk` cài thẳng lên Android TV Box).
+| STT | Tên ứng dụng | Thư mục module | Package ID | File APK xuất ra | Thiết bị cài đặt |
+| --- | --- | --- | --- | --- | --- |
+| 1 | **KBOX Launcher Boot** | `android-tv/launcher-boot/` | `com.kbox.launcher` | `KBoxLauncherBoot-latest.apk` | Android TV Box (làm màn hình chính khi khởi động) |
+| 2 | **KBOX Karaoke (Ứng dụng)** | `android-tv/app/` | `com.kbox.karaoke` | `KBoxKaraokeTV-latest.apk` | Android TV Box (ứng dụng hát karaoke chính) |
+| 3 | **KBOX Remote Control** | `android-tv/remote-control/` | `com.kbox.remote` | `KBoxRemoteControl-latest.apk` | Điện thoại / máy tính bảng Android |
 
-## Cách mở bằng Android Studio (nếu muốn tùy biến thêm)
+---
+
+## Cách 1: Build tự động 3 file APK trên GitHub Actions (Khuyên dùng)
+
+1. Đồng bộ mã nguồn lên GitHub repo **`ledanh82-pixel/Appbox`** (nhánh `main`).
+2. Vào tab **Actions** → chọn workflow **Build 3 KBOX APKs (Launcher Boot, App, Remote Control)**.
+3. Chờ chạy xong (hoặc bấm **Run workflow** để chạy thủ công).
+4. Vào mục **Releases → latest-apk** (hoặc phần **Artifacts** cuối trang Actions) để tải về đủ **3 file APK**:
+   - `KBoxLauncherBoot-latest.apk`
+   - `KBoxKaraokeTV-latest.apk`
+   - `KBoxRemoteControl-latest.apk`
+
+---
+
+## Cách 2: Build từng file APK trên Android Studio
+
 1. Mở Android Studio → **Open** → chọn thư mục `android-tv/`.
-2. Chỉnh `API_BASE_URL` trong `app/build.gradle.kts` trỏ về địa chỉ backend của bạn (nơi chạy `/api/youtube/search` và `/api/youtube/stream`).
-3. Chọn **Build → Build Bundle(s) / APK(s) → Build APK(s)**.
+2. Chờ Gradle đồng bộ 3 module: `launcher-boot`, `app`, `remote-control`.
+3. Ở thanh **Build → Build Bundle(s) / APK(s) → Build APK(s)** hoặc chọn từng module trên thanh Run Configuration để xuất từng APK:
+   - `launcher-boot/build/outputs/apk/debug/launcher-boot-debug.apk`
+   - `app/build/outputs/apk/debug/app-debug.apk`
+   - `remote-control/build/outputs/apk/debug/remote-control-debug.apk`
 
-## Lưu ý nguồn phát YouTube sạch quảng cáo
-- Trình phát **Media3 ExoPlayer** cần URL stream video trực tiếp (`.mp4`/`.m3u8`) trả về từ endpoint `/api/youtube/stream?id=<youtubeId>`.
-- Bạn có thể copy sẵn mã Node.js `yt-dlp` trong tab **Thiết lập demo → Mục 04** của web app để gắn lên server của bạn.
+---
+
+## Cách 3: Build bằng dòng lệnh Gradle (Terminal)
+
+Chạy trong thư mục `android-tv/`:
+
+```bash
+# Build cả 3 file APK cùng lúc
+gradle :launcher-boot:assembleDebug :app:assembleDebug :remote-control:assembleDebug
+
+# Hoặc build riêng từng file
+gradle :launcher-boot:assembleDebug     # 1. Launcher Boot
+gradle :app:assembleDebug               # 2. Ứng dụng chính
+gradle :remote-control:assembleDebug    # 3. KBOX Remote Control
+```
+
+---
+
+## Thứ tự cài đặt & sử dụng
+
+1. Trên **Android TV Box**: cài `KBoxKaraokeTV-latest.apk` trước, sau đó cài `KBoxLauncherBoot-latest.apk` (nếu muốn đặt làm Launcher mặc định khi mở nguồn, chọn **KBOX Launcher Boot → Luôn luôn**).
+2. Trên **điện thoại Android** (cùng Wi-Fi với TV Box): cài `KBoxRemoteControl-latest.apk`, bấm **Kết nối**, nhập địa chỉ IP:8765 hiện trên màn hình TV (hoặc dán link từ mã QR) và mã PIN nếu có.

@@ -1,5 +1,6 @@
 import {
   Download,
+  Smartphone,
   Tv,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -28,6 +29,12 @@ import {
   pruneLocalMediaExcept,
   saveLocalMediaBatch,
 } from './utils/localMediaStore';
+import {
+  publishSimulatorState,
+  REMOTE_CHANNEL_NAME,
+  type RemoteCommandPayload,
+} from './utils/remoteSync';
+import { loadInAppGeneralSettings } from './components/InAppSettingsOverlay';
 
 const STORAGE_KEY = 'karaoke_box_studio_v1';
 const QUEUE_KEY = 'karaoke_box_queue_v1';
@@ -541,6 +548,127 @@ export default function App() {
     notify(next ? 'Đã bật lời ca sĩ (Track 2).' : 'Đã tắt lời ca sĩ (Track 1 · Beat).');
   }, [vocalOn, notify]);
 
+  // Broadcast live TV simulator state to standalone KBOX Remote Control tabs
+  useEffect(() => {
+    const gen = loadInAppGeneralSettings();
+    publishSimulatorState({
+      deviceId: gen.deviceId,
+      deviceName: gen.deviceName || 'KBOX Karaoke TV',
+      requirePasscode: gen.requirePasscode,
+      isPlaying,
+      currentSong,
+      queue,
+      volume,
+      vocalOn,
+      activeEffectId,
+      catalog: state.songs,
+      effects: allEffects,
+      updatedAt: Date.now(),
+    });
+  }, [isPlaying, currentSong, queue, volume, vocalOn, activeEffectId, state.songs, allEffects]);
+
+  // Listen for commands from KBOX Remote Control (BroadcastChannel + localStorage fallback)
+  useEffect(() => {
+    const applyCmd = (cmd: RemoteCommandPayload) => {
+      switch (cmd.type) {
+        case 'PLAY_SONG':
+          if (cmd.song) playSongNow(cmd.song);
+          break;
+        case 'QUEUE_ADD':
+          if (cmd.song) addToQueue(cmd.song);
+          break;
+        case 'QUEUE_PRIORITIZE':
+          if (cmd.songId) prioritizeQueueSong(cmd.songId);
+          break;
+        case 'QUEUE_REMOVE':
+          if (cmd.songId) removeQueueSong(cmd.songId);
+          break;
+        case 'QUEUE_CLEAR':
+          setQueueIds([]);
+          notify('Đã xóa hàng đợi từ Remote.');
+          break;
+        case 'TOGGLE_PLAY':
+          setIsPlaying((p) => !p);
+          break;
+        case 'PLAY':
+          setIsPlaying(true);
+          break;
+        case 'PAUSE':
+          setIsPlaying(false);
+          break;
+        case 'NEXT':
+          handleNextSong();
+          break;
+        case 'REPLAY':
+          handleReplay();
+          break;
+        case 'STOP':
+          setCurrentSongId(null);
+          setIsPlaying(false);
+          notify('Đã dừng phát từ Remote.');
+          break;
+        case 'VOLUME_UP':
+          handleVolumeUp();
+          break;
+        case 'VOLUME_DOWN':
+          handleVolumeDown();
+          break;
+        case 'VOLUME_SET':
+          if (typeof cmd.volume === 'number') {
+            setVolume(Math.max(0, Math.min(100, Math.round(cmd.volume))));
+          }
+          break;
+        case 'TOGGLE_VOCAL':
+          handleToggleVocal();
+          break;
+        case 'SET_EFFECT':
+          if (cmd.effectId) handleSelectEffect(cmd.effectId);
+          break;
+        default:
+          break;
+      }
+    };
+
+    let ch: BroadcastChannel | null = null;
+    if (typeof BroadcastChannel !== 'undefined') {
+      ch = new BroadcastChannel(REMOTE_CHANNEL_NAME);
+      ch.onmessage = (ev: MessageEvent) => {
+        const msg = ev.data as { kind?: string; payload?: RemoteCommandPayload };
+        if (msg?.kind === 'command' && msg.payload) {
+          applyCmd(msg.payload);
+        }
+      };
+    }
+
+    const onStorage = (ev: StorageEvent) => {
+      if (ev.key === 'kbox_remote_last_cmd_v1' && ev.newValue) {
+        try {
+          const parsed = JSON.parse(ev.newValue) as RemoteCommandPayload;
+          applyCmd(parsed);
+        } catch {
+          // ignore
+        }
+      }
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      ch?.close();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [
+    playSongNow,
+    addToQueue,
+    prioritizeQueueSong,
+    removeQueueSong,
+    handleNextSong,
+    handleReplay,
+    handleVolumeUp,
+    handleVolumeDown,
+    handleToggleVocal,
+    handleSelectEffect,
+    notify,
+  ]);
+
   // Simple remote keyboard shortcuts on preview tab
   useEffect(() => {
     if (activeTab !== 'preview') return;
@@ -698,7 +826,15 @@ export default function App() {
           })}
         </nav>
 
-        <div className="flex items-center shrink-0">
+        <div className="flex items-center gap-2 shrink-0">
+          <a
+            href="/remote"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white ring-1 ring-white/15 hover:bg-white/15 transition whitespace-nowrap shrink-0"
+            title="Mở ứng dụng tách riêng KBOX Remote Control"
+          >
+            <Smartphone size={14} />
+            <span className="hidden sm:inline">KBOX Remote</span>
+          </a>
           <button
             type="button"
             onClick={handleExportJson}

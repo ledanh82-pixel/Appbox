@@ -26,13 +26,12 @@ import type {
   YoutubeVideoQuality,
 } from '../types';
 import { getAppStrings } from '../utils/i18n';
-import { UiThemeCustomizerCard } from './UiThemeCustomizerCard';
 
 export const IN_APP_SETTINGS_KEY = 'karaoke_box_general_settings_v1';
 const DEVICE_ID_KEY = 'karaoke_box_device_mac_id_v1';
 const DEFAULT_UPDATE_MANIFEST_URL =
   'https://github.com/ledanh82-pixel/Appbox/releases/download/latest-apk/version.json';
-const CURRENT_APP_VERSION = '3.68.8';
+const CURRENT_APP_VERSION = '3.68.9';
 const CURRENT_APP_VERSION_CODE = 1;
 
 function generateMacFormattedId(): string {
@@ -632,80 +631,6 @@ export function InAppSettingsOverlay({
                       </a>
                     )}
                   </div>
-                </div>
-
-                {/* Quản lý tắt/mở & đổi màu 4 thư mục ngoài màn hình */}
-                <div className="py-2 space-y-1.5">
-                  <div className="font-semibold text-white">{t.visibleFolders}</div>
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-                    {(
-                      [
-                        { key: 'karaoke', label: 'KARAOKE' },
-                        { key: 'youtube', label: 'YOUTUBE' },
-                        { key: 'soundcloud', label: 'SOUNDCLOUD' },
-                        { key: 'effects', label: 'HIỆU ỨNG' },
-                      ] as const
-                    ).map((folder) => {
-                      const on = value.visibleTabs[folder.key];
-                      const folderColor =
-                        value.tabColors?.[folder.key] ??
-                        DEFAULT_IN_APP_GENERAL_SETTINGS.tabColors[folder.key];
-                      return (
-                        <div key={folder.key} className="flex items-center gap-1">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              update({
-                                visibleTabs: {
-                                  ...value.visibleTabs,
-                                  [folder.key]: !on,
-                                },
-                              })
-                            }
-                            style={
-                              on
-                                ? {
-                                    backgroundColor: `${folderColor}30`,
-                                    borderColor: folderColor,
-                                  }
-                                : undefined
-                            }
-                            className={`flex-1 min-w-0 truncate rounded-md border px-2 py-1 text-[10px] font-bold transition ${
-                              on
-                                ? 'text-white'
-                                : 'border-white/10 bg-black/40 text-slate-500 line-through'
-                            }`}
-                          >
-                            {folder.label}: {on ? t.on : t.off}
-                          </button>
-                          <label
-                            title={`Đổi màu mục ${folder.label}`}
-                            className="relative h-6 w-6 shrink-0 cursor-pointer overflow-hidden rounded-md ring-1 ring-white/25"
-                            style={{ backgroundColor: folderColor }}
-                          >
-                            <input
-                              type="color"
-                              value={folderColor}
-                              onChange={(e) =>
-                                update({
-                                  tabColors: {
-                                    ...value.tabColors,
-                                    [folder.key]: e.target.value,
-                                  },
-                                })
-                              }
-                              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-                            />
-                          </label>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                {/* Màu & Viền toàn ứng dụng */}
-                <div className="py-2">
-                  <UiThemeCustomizerCard accentColor={accentColor} compact />
                 </div>
 
                 {/* Lời chào */}

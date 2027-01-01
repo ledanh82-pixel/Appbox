@@ -231,7 +231,7 @@ export function TVOutMonitor({
                   <iframe
                     key={`hdmi-yt-${currentSong.youtubeId}-${tvMuted ? 'm' : 'u'}`}
                     title={`TV Out - ${currentSong.title}`}
-                    className="pointer-events-none absolute left-1/2 top-1/2 h-[128%] w-[128%] -translate-x-1/2 -translate-y-1/2"
+                    className="pointer-events-none absolute inset-0 h-full w-full"
                     allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture"
                     src={`https://www.youtube-nocookie.com/embed/${
                       currentSong.youtubeId || 'Zzn9-ATB9aU'
@@ -396,25 +396,29 @@ export function TVOutMonitor({
               const qrPauseRow =
                 inAppSettings.showQrOnTv || (currentSong && !isPlaying) ? (
                   <div className="flex items-start gap-2">
-                    {inAppSettings.showQrOnTv && (
-                      <div className="flex flex-col items-center gap-0.5 rounded-lg bg-white p-1 shadow-xl ring-1 ring-black/15">
-                        <QRCodeSVG
-                          value={`${
-                            typeof window !== 'undefined' ? window.location.origin : ''
-                          }/?room=${inAppSettings.deviceId}${
-                            inAppSettings.requirePasscode
-                              ? `&code=${inAppSettings.passcode}`
-                              : ''
-                          }`}
-                          size={48}
-                        />
-                        {inAppSettings.requirePasscode && (
-                          <div className="font-mono text-[8px] font-bold leading-none text-slate-900">
-                            {inAppSettings.passcode}
-                          </div>
-                        )}
-                      </div>
-                    )}
+                    {inAppSettings.showQrOnTv && (() => {
+                      const remoteUrl = `${
+                        typeof window !== 'undefined' ? window.location.origin : ''
+                      }/remote?room=${encodeURIComponent(inAppSettings.deviceId)}${
+                        inAppSettings.requirePasscode
+                          ? `&code=${encodeURIComponent(inAppSettings.passcode)}`
+                          : ''
+                      }`;
+                      return (
+                        <a
+                          href={remoteUrl}
+                          title="Mở KBOX Remote Control ghép đôi với TV này"
+                          className="flex flex-col items-center gap-0.5 rounded-lg bg-white p-1 shadow-xl ring-1 ring-black/15 hover:scale-105 transition"
+                        >
+                          <QRCodeSVG value={remoteUrl} size={48} />
+                          {inAppSettings.requirePasscode && (
+                            <div className="font-mono text-[8px] font-bold leading-none text-slate-900">
+                              {inAppSettings.passcode}
+                            </div>
+                          )}
+                        </a>
+                      );
+                    })()}
                     {currentSong && !isPlaying && (
                       <div className="flex items-center gap-1.5 rounded-lg bg-black/82 px-2.5 py-2 shadow-xl ring-1 ring-amber-400/55 backdrop-blur-sm">
                         <Pause size={16} className="shrink-0 text-amber-300" strokeWidth={2.75} />

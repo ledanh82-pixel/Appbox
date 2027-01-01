@@ -1,4 +1,4 @@
-name: Build Android TV APK
+name: Build 3 KBOX APKs (Launcher Boot, App, Remote Control)
 
 on:
   workflow_dispatch:
@@ -6,7 +6,7 @@ on:
       release_notes:
         description: 'Ghi chú bản cập nhật (hiện trên TV Box)'
         required: false
-        default: 'Sửa lỗi và cải tiến hiệu năng.'
+        default: 'Cập nhật YouTube tự tải bài mới khi khởi động và tách 3 file APK.'
   push:
     branches: [ main ]
     paths:
@@ -17,7 +17,7 @@ permissions:
   contents: write
 
 jobs:
-  build-apk:
+  build-all-apks:
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -38,7 +38,7 @@ jobs:
         with:
           gradle-version: '8.10.2'
 
-      # Giữ cùng chữ ký debug keystore qua các lần build để TV Box cập nhật đè không xung đột chữ ký
+      # Giữ cùng chữ ký debug keystore qua các lần build để cập nhật đè không xung đột chữ ký
       - name: Cache Android debug keystore
         uses: actions/cache@v4
         with:
@@ -46,13 +46,19 @@ jobs:
           key: kbox-debug-keystore-v1
           save-always: true
 
-      - name: Build Debug APK with auto-increment version
+      - name: Build 3 Separate APKs (Launcher Boot, Main App, Remote Control)
         run: |
           VERSION_CODE="${{ github.run_number }}"
           VERSION_NAME="1.0.${{ github.run_number }}"
-          gradle assembleDebug -PversionCode="$VERSION_CODE" -PversionName="$VERSION_NAME" --stacktrace
+          gradle :launcher-boot:assembleDebug :app:assembleDebug :remote-control:assembleDebug \
+            -PversionCode="$VERSION_CODE" \
+            -PversionName="$VERSION_NAME" \
+            --stacktrace
           mkdir -p release-out
+          cp launcher-boot/build/outputs/apk/debug/launcher-boot-debug.apk release-out/KBoxLauncherBoot-latest.apk
           cp app/build/outputs/apk/debug/app-debug.apk release-out/KBoxKaraokeTV-latest.apk
+          cp remote-control/build/outputs/apk/debug/remote-control-debug.apk release-out/KBoxRemoteControl-latest.apk
+          ls -lh release-out/
 
       - name: Generate version.json for online OTA update
         env:
@@ -81,19 +87,37 @@ jobs:
           EOF
           cat release-out/version.json
 
-      - name: Publish latest APK & version.json to GitHub Release
+      - name: Publish 3 APKs & version.json to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest-apk
-          name: "KBox Karaoke TV v1.0.${{ github.run_number }}"
-          body: "Bản cập nhật tự động từ GitHub Actions (mã phiên bản ${{ github.run_number }}). TV Box sẽ tự động phát hiện và cho phép cập nhật online trong mục Cài đặt."
+          name: "KBOX Suite v1.0.${{ github.run_number }} (3 APK)"
+          body: |
+            Gồm 3 file APK tách riêng:
+            - `KBoxLauncherBoot-latest.apk`: Màn hình Launcher Boot cho TV Box
+            - `KBoxKaraokeTV-latest.apk`: Ứng dụng KaraokeBox Studio chính trên TV Box
+            - `KBoxRemoteControl-latest.apk`: Ứng dụng điều khiển KBOX Remote Control trên điện thoại
           make_latest: "true"
           files: |
+            android-tv/release-out/KBoxLauncherBoot-latest.apk
             android-tv/release-out/KBoxKaraokeTV-latest.apk
+            android-tv/release-out/KBoxRemoteControl-latest.apk
             android-tv/release-out/version.json
 
-      - name: Upload APK artifact
+      - name: Upload Launcher Boot APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: KBoxKaraokeTV-debug-apk
+          name: KBoxLauncherBoot-apk
+          path: android-tv/release-out/KBoxLauncherBoot-latest.apk
+
+      - name: Upload Main Karaoke App APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KBoxKaraokeTV-apk
           path: android-tv/release-out/KBoxKaraokeTV-latest.apk
+
+      - name: Upload Remote Control APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: KBoxRemoteControl-apk
+          path: android-tv/release-out/KBoxRemoteControl-latest.apk

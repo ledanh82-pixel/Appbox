@@ -186,11 +186,12 @@ export function YoutubeOembedPanel({
   };
 
   const handleApiSearchTest = async () => {
-    const q = searchQuery.trim() || 'karaoke viet nam hay nhat';
+    const trimmed = searchQuery.trim();
+    const q = trimmed || `karaoke nhạc trẻ mới nhất ${new Date().getFullYear()}`;
     setSearchLoading(true);
     try {
       const res = await fetch(
-        `/api/youtube/search?q=${encodeURIComponent(q)}&embedOnly=1`
+        `/api/youtube/search?q=${encodeURIComponent(q)}&embedOnly=1${trimmed ? '' : '&sort=new'}`
       );
       if (!res.ok) throw new Error();
       const data = (await res.json()) as {

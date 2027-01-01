@@ -38,21 +38,39 @@ function getScoreMeta(score: number) {
 
 export function ScoreStageOverlay({ score, compact = false }: ScoreStageOverlayProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const [displayScore, setDisplayScore] = useState(() => Math.max(60, score - 22));
+  const [displayScore, setDisplayScore] = useState(() => 60);
+  const [revealed, setRevealed] = useState(false);
   const meta = getScoreMeta(score);
 
   useEffect(() => {
-    setDisplayScore(Math.max(60, score - 22));
+    setRevealed(false);
+    setDisplayScore(60);
     const start = performance.now();
-    const duration = 900;
-    const from = Math.max(60, score - 22);
+    const duration = 1600;
+    let lastRollAt = 0;
     let raf = 0;
 
     const tick = (now: number) => {
-      const p = Math.min(1, (now - start) / duration);
-      const eased = 1 - Math.pow(1 - p, 3);
-      setDisplayScore(Math.round(from + (score - from) * eased));
-      if (p < 1) raf = requestAnimationFrame(tick);
+      const elapsed = now - start;
+      const p = Math.min(1, elapsed / duration);
+      if (p < 0.78) {
+        // Rapid rolling numbers phase
+        const stepMs = p < 0.45 ? 45 : 85;
+        if (now - lastRollAt >= stepMs) {
+          lastRollAt = now;
+          setDisplayScore(55 + Math.floor(Math.random() * 46));
+        }
+        raf = requestAnimationFrame(tick);
+      } else if (p < 1) {
+        // Smooth settle into final score
+        const subP = (p - 0.78) / 0.22;
+        const near = Math.round(score - (1 - subP) * 6);
+        setDisplayScore(Math.max(50, Math.min(100, near)));
+        raf = requestAnimationFrame(tick);
+      } else {
+        setDisplayScore(score);
+        setRevealed(true);
+      }
     };
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
@@ -237,29 +255,21 @@ export function ScoreStageOverlay({ score, compact = false }: ScoreStageOverlayP
     };
   }, []);
 
-  const tickerText =
-    `★ CHẤM ĐIỂM KARAOKE • ${meta.label} • ${score} ĐIỂM • CHÚC MỪNG BẠN ĐÃ HOÀN THÀNH BÀI HÁT • `;
-
   return (
     <div className="pointer-events-none absolute inset-0 z-40 overflow-hidden">
       {/* Live animated video-style stage canvas background */}
       <canvas ref={canvasRef} className="absolute inset-0 h-full w-full" />
 
-      {/* Top running scoring marquee */}
-      <div className="absolute inset-x-0 top-0 overflow-hidden bg-gradient-to-r from-amber-500/35 via-rose-500/35 to-sky-500/35 py-1 backdrop-blur-[1px] ring-1 ring-white/15">
-        <div className="animate-kbox-score-ticker flex w-max whitespace-nowrap text-[11px] font-extrabold uppercase tracking-[0.18em] text-amber-200 drop-shadow">
-          <span>{tickerText}</span>
-          <span>{tickerText}</span>
-        </div>
-      </div>
-
-      {/* Center glowing score badge */}
+      {/* Center glowing rolling score badge (no top/bottom marquee text) */}
       <div className="relative flex h-full w-full items-center justify-center p-4">
         <div
-          className={`flex flex-col items-center rounded-2xl bg-[#0E1020]/75 text-center ring-2 shadow-[0_0_48px_rgba(252,211,77,0.35)] backdrop-blur-md ${
-            compact ? 'px-6 py-3.5' : 'px-9 py-5'
-          }`}
-          style={{ borderColor: meta.accent, boxShadow: `0 0 42px ${meta.accent}55` }}
+          className={`flex flex-col items-center rounded-2xl bg-[#0E1020]/75 text-center ring-2 backdrop-blur-md transition-transform duration-300 ${
+            revealed ? 'scale-105' : 'scale-100'
+          } ${compact ? 'px-6 py-3.5' : 'px-9 py-5'}`}
+          style={{
+            borderColor: revealed ? meta.accent : '#FCD34D',
+            boxShadow: `0 0 42px ${revealed ? meta.accent : '#FCD34D'}55`,
+          }}
         >
           <div className="text-[11px] font-bold uppercase tracking-[0.22em] text-amber-300">
             Chấm Điểm Karaoke
@@ -277,7 +287,7 @@ export function ScoreStageOverlay({ score, compact = false }: ScoreStageOverlayP
                 key={i}
                 size={compact ? 13 : 16}
                 className={
-                  i < meta.stars
+                  revealed && i < meta.stars
                     ? 'fill-amber-400 text-amber-300 drop-shadow'
                     : 'text-slate-600'
                 }
@@ -286,18 +296,10 @@ export function ScoreStageOverlay({ score, compact = false }: ScoreStageOverlayP
           </div>
           <div
             className="mt-1.5 text-xs font-extrabold uppercase tracking-[0.2em]"
-            style={{ color: meta.accent }}
+            style={{ color: revealed ? meta.accent : '#FDE68A' }}
           >
-            {meta.label}
+            {revealed ? meta.label : 'Đang chấm điểm...'}
           </div>
-        </div>
-      </div>
-
-      {/* Bottom running scoring marquee (reverse direction) */}
-      <div className="absolute inset-x-0 bottom-0 overflow-hidden bg-gradient-to-r from-sky-500/35 via-purple-500/35 to-amber-500/35 py-1 backdrop-blur-[1px] ring-1 ring-white/15">
-        <div className="animate-kbox-score-ticker-rev flex w-max whitespace-nowrap text-[11px] font-extrabold uppercase tracking-[0.18em] text-white drop-shadow">
-          <span>{tickerText}</span>
-          <span>{tickerText}</span>
         </div>
       </div>
     </div>

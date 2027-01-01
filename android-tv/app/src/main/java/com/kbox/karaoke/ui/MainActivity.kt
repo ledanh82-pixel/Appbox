@@ -68,6 +68,7 @@ import com.kbox.karaoke.data.StreamResolverClient
 import com.kbox.karaoke.data.ThumbnailLoader
 import com.kbox.karaoke.data.formatDuration
 import com.kbox.karaoke.player.KaraokePlayerManager
+import com.kbox.karaoke.server.KboxRemoteServer
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -75,7 +76,9 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
@@ -148,8 +151,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var scoreOverlay: FrameLayout
     private lateinit var tvScoreValue: TextView
     private lateinit var tvScoreVerdict: TextView
-    private lateinit var tvScoreTickerTop: TextView
-    private lateinit var tvScoreTickerBottom: TextView
     private lateinit var standbyOverlay: FrameLayout
     private lateinit var bootSplashOverlay: FrameLayout
     private lateinit var pbBootSplash: ProgressBar
@@ -228,20 +229,20 @@ class MainActivity : AppCompatActivity() {
     private val queueSongs = mutableListOf<KaraokeSong>()
     private var isSearchingYoutube = false
     private var lastYoutubeQuery = ""
+    private var freshYoutubeQueryIndex = 0
+    private var remoteServer: KboxRemoteServer? = null
+    private var scoreRollJob: Job? = null
 
     private val hideVocalOsd = Runnable { tvVocalOsd.visibility = View.GONE }
     private val hideVolumeOsd = Runnable { volumeOsd.visibility = View.GONE }
     private val hideScoreRunnable = Runnable {
+        scoreRollJob?.cancel()
         if (::scoreOverlay.isInitialized) {
             scoreOverlay.visibility = View.GONE
-            tvScoreTickerTop.clearAnimation()
-            tvScoreTickerBottom.clearAnimation()
         }
         tvPresentation?.let {
             if (it.isShowing) {
                 it.scoreOverlay.visibility = View.GONE
-                it.scoreTickerTop.clearAnimation()
-                it.scoreTickerBottom.clearAnimation()
             }
         }
     }
@@ -424,8 +425,6 @@ class MainActivity : AppCompatActivity() {
         scoreOverlay = findViewById(R.id.scoreOverlay)
         tvScoreValue = findViewById(R.id.tvScoreValue)
         tvScoreVerdict = findViewById(R.id.tvScoreVerdict)
-        tvScoreTickerTop = findViewById(R.id.tvScoreTickerTop)
-        tvScoreTickerBottom = findViewById(R.id.tvScoreTickerBottom)
         standbyOverlay = findViewById(R.id.standbyOverlay)
         bootSplashOverlay = findViewById(R.id.bootSplashOverlay)
         pbBootSplash = findViewById(R.id.pbBootSplash)
@@ -458,18 +457,28 @@ class MainActivity : AppCompatActivity() {
         setupControls()
         hideKeyboard()
         mainHandler.post(progressRunnable)
+        val prefsStartup = getPosterPrefs()
+        freshYoutubeQueryIndex = (prefsStartup.getInt("fresh_yt_seed", -1) + 1).coerceAtLeast(0)
+        prefsStartup.edit().putInt("fresh_yt_seed", freshYoutubeQueryIndex % 6).apply()
         startTimedBootSplash()
         triggerYoutubeSearch("", immediate = true)
         triggerSoundCloudSearch("", immediate = true)
         checkForAppUpdateSilently()
+        startRemoteControlServer()
     }
 
     private fun startTimedBootSplash() {
         val prefs = getPosterPrefs()
         val delaySec = prefs.getInt("boot_delay_sec", 4).coerceIn(2, 60)
         val totalMs = delaySec * 1000L
-        tvSplashVersion.text = "Phiên bản: KBOX ${BuildConfig.VERSION_NAME}"
-        tvSplashUpdate.visibility = View.GONE
+        tvSplashVersion.text = "KBOX 3.68.9"
+        val existingUpdate = latestUpdateInfo
+        if (existingUpdate != null && existingUpdate.hasUpdate) {
+            tvSplashUpdate.text = "(CẬP NHẬT ỨNG DỤNG ${existingUpdate.versionName})"
+            tvSplashUpdate.visibility = View.VISIBLE
+        } else {
+            tvSplashUpdate.visibility = View.GONE
+        }
         bootSplashOverlay.visibility = View.VISIBLE
         pbBootSplash.progress = 0
 
@@ -481,9 +490,9 @@ class MainActivity : AppCompatActivity() {
                 val remSec = (((totalMs - elapsed) + 999L) / 1000L).coerceAtLeast(0L)
                 pbBootSplash.progress = pct
                 tvBootSplashStatus.text = if (remSec > 0) {
-                    "Đang khởi động ứng dụng... (${remSec}s)"
+                    "Đang đồng bộ hệ thống · ${pct}% (${remSec}s)"
                 } else {
-                    "Sẵn sàng!"
+                    "Hoàn tất truy cập dữ liệu!"
                 }
                 if (elapsed < totalMs) {
                     mainHandler.postDelayed(this, 100L)
@@ -491,6 +500,9 @@ class MainActivity : AppCompatActivity() {
                     bootSplashOverlay.visibility = View.GONE
                     applyMainUiFromSettings()
                     resetAutoFullscreen()
+                    if (lastYoutubeQuery.isBlank() && youtubeResults.isEmpty()) {
+                        triggerYoutubeSearch("", immediate = true)
+                    }
                 }
             }
         }
@@ -646,7 +658,7 @@ class MainActivity : AppCompatActivity() {
             val mac = getOrCreateMacDeviceId()
             val shortMac = mac.takeLast(5).replace(":", "")
             val lanIp = getLocalLanIp()
-            val qrPayload = "http://$lanIp:3000/?room=$mac${if (reqPass) "&code=$code" else ""}"
+            val qrPayload = "http://$lanIp:8765/remote?room=$mac&lan=$lanIp&port=8765${if (reqPass) "&code=$code" else ""}"
             val qrBmp = QrCodeGenerator.generateBitmap(qrPayload, 220)
             val text = if (reqPass) "PIN: $code · $shortMac" else "ID: $shortMac"
             if (pres != null) {
@@ -955,10 +967,10 @@ class MainActivity : AppCompatActivity() {
                 }
                 #player {
                   position: fixed;
-                  top: -18vh;
-                  left: -18vw;
-                  width: 136vw;
-                  height: 136vh;
+                  top: 0;
+                  left: 0;
+                  width: 100vw;
+                  height: 100vh;
                   border: 0;
                   pointer-events: none;
                 }
@@ -1090,8 +1102,8 @@ class MainActivity : AppCompatActivity() {
         val vqParam = if (quality.equals("720p", ignoreCase = true)) "hd720" else "hd1080"
         val url = "https://www.youtube-nocookie.com/embed/$safeId" +
             "?autoplay=1&controls=0&rel=0&playsinline=1&fs=0&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&modestbranding=1&vq=$vqParam&origin=$appOrigin&widget_referrer=$appOrigin"
-        youtubeWebView.scaleX = 1.36f
-        youtubeWebView.scaleY = 1.36f
+        youtubeWebView.scaleX = 1f
+        youtubeWebView.scaleY = 1f
         youtubeWebView.loadUrl(url, headers)
     }
 
@@ -1743,11 +1755,14 @@ class MainActivity : AppCompatActivity() {
                 if (info.hasUpdate) {
                     btnSettings.text = "$base •"
                     if (::tvSplashUpdate.isInitialized) {
-                        tvSplashUpdate.text = "Cập nhật ứng dụng phiên bản mới VERSION ${info.versionName}"
+                        tvSplashUpdate.text = "(CẬP NHẬT ỨNG DỤNG ${info.versionName})"
                         tvSplashUpdate.visibility = View.VISIBLE
                     }
                 } else {
                     btnSettings.text = base
+                    if (::tvSplashUpdate.isInitialized) {
+                        tvSplashUpdate.visibility = View.GONE
+                    }
                 }
             }
         }
@@ -1785,14 +1800,6 @@ class MainActivity : AppCompatActivity() {
         val pbDownload = dialogView.findViewById<ProgressBar>(R.id.pbUpdateDownload)
         val btnCheck = dialogView.findViewById<Button>(R.id.btnCheckUpdateNow)
         val btnInstall = dialogView.findViewById<Button>(R.id.btnInstallUpdateNow)
-        val btnToggleTabKaraoke = dialogView.findViewById<Button>(R.id.btnToggleTabKaraoke)
-        val btnToggleTabYoutube = dialogView.findViewById<Button>(R.id.btnToggleTabYoutube)
-        val btnToggleTabSoundCloud = dialogView.findViewById<Button>(R.id.btnToggleTabSoundCloud)
-        val btnToggleTabEffects = dialogView.findViewById<Button>(R.id.btnToggleTabEffects)
-        val btnColorTabKaraoke = dialogView.findViewById<Button>(R.id.btnColorTabKaraoke)
-        val btnColorTabYoutube = dialogView.findViewById<Button>(R.id.btnColorTabYoutube)
-        val btnColorTabSoundCloud = dialogView.findViewById<Button>(R.id.btnColorTabSoundCloud)
-        val btnColorTabEffects = dialogView.findViewById<Button>(R.id.btnColorTabEffects)
         val etGreetingText = dialogView.findViewById<EditText>(R.id.etGreetingText)
         val etGreetingTextColor = dialogView.findViewById<EditText>(R.id.etGreetingTextColor)
         val etGreetingStrokeColor = dialogView.findViewById<EditText>(R.id.etGreetingStrokeColor)
@@ -1902,56 +1909,8 @@ class MainActivity : AppCompatActivity() {
         // --- 2. CÀI ĐẶT CHUNG ---
         val deviceMac = getOrCreateMacDeviceId()
         tvDeviceId.text = deviceMac
-        tvCurrent.text = "Phiên bản hiện tại: KBOX 3.68.8 (v${BuildConfig.VERSION_NAME})"
+        tvCurrent.text = "Phiên bản hiện tại: KBOX 3.68.9 (v${BuildConfig.VERSION_NAME})"
         etManifest.setText(AppUpdateManager.getManifestUrl(this))
-
-        var tabK = prefs.getBoolean("tab_karaoke_visible", true)
-        var tabY = prefs.getBoolean("tab_youtube_visible", true)
-        var tabS = prefs.getBoolean("tab_soundcloud_visible", true)
-        var tabE = prefs.getBoolean("tab_effects_visible", true)
-        fun refreshTabVisibilityBtns() {
-            styleToggleBtn(btnToggleTabKaraoke, tabK)
-            styleToggleBtn(btnToggleTabYoutube, tabY)
-            styleToggleBtn(btnToggleTabSoundCloud, tabS)
-            styleToggleBtn(btnToggleTabEffects, tabE)
-        }
-        refreshTabVisibilityBtns()
-        btnToggleTabKaraoke.setOnClickListener {
-            tabK = !tabK; prefs.edit().putBoolean("tab_karaoke_visible", tabK).apply()
-            refreshTabVisibilityBtns(); applyMainUiFromSettings()
-        }
-        btnToggleTabYoutube.setOnClickListener {
-            tabY = !tabY; prefs.edit().putBoolean("tab_youtube_visible", tabY).apply()
-            refreshTabVisibilityBtns(); applyMainUiFromSettings()
-        }
-        btnToggleTabSoundCloud.setOnClickListener {
-            tabS = !tabS; prefs.edit().putBoolean("tab_soundcloud_visible", tabS).apply()
-            refreshTabVisibilityBtns(); applyMainUiFromSettings()
-        }
-        btnToggleTabEffects.setOnClickListener {
-            tabE = !tabE; prefs.edit().putBoolean("tab_effects_visible", tabE).apply()
-            refreshTabVisibilityBtns(); applyMainUiFromSettings()
-        }
-
-        val tabColorPalette = listOf("#F59E0B", "#EF4444", "#F97316", "#A855F7", "#22D3EE", "#10B981", "#EC4899", "#3B82F6")
-        fun bindTabColorBtn(btn: Button, prefKey: String, defaultHex: String) {
-            fun applySwatch(hex: String) {
-                btn.setBackgroundColor(parseSafeTabColor(hex, defaultHex))
-            }
-            applySwatch(prefs.getString(prefKey, defaultHex).orEmpty().ifBlank { defaultHex })
-            btn.setOnClickListener {
-                val cur = prefs.getString(prefKey, defaultHex).orEmpty().ifBlank { defaultHex }
-                val idx = tabColorPalette.indexOfFirst { it.equals(cur, ignoreCase = true) }
-                val next = tabColorPalette[(idx + 1) % tabColorPalette.size]
-                prefs.edit().putString(prefKey, next).apply()
-                applySwatch(next)
-                updateTabSelectionUi()
-            }
-        }
-        bindTabColorBtn(btnColorTabKaraoke, "tab_color_karaoke", "#F59E0B")
-        bindTabColorBtn(btnColorTabYoutube, "tab_color_youtube", "#EF4444")
-        bindTabColorBtn(btnColorTabSoundCloud, "tab_color_soundcloud", "#F97316")
-        bindTabColorBtn(btnColorTabEffects, "tab_color_effects", "#A855F7")
 
         etGreetingText.setText(prefs.getString("greeting_text", "").orEmpty())
         etGreetingTextColor.setText(prefs.getString("greeting_text_color", "#FCD34D").orEmpty().ifBlank { "#FCD34D" })
@@ -2264,11 +2223,11 @@ class MainActivity : AppCompatActivity() {
 
         // --- 6. HỖ TRỢ TỪ XA (chỉ hiện mã QR & thông tin kết nối) ---
         val remoteLan = getLocalLanIp()
-        val remoteQrPayload = """{"app":"KBoxKaraoke","ver":"${BuildConfig.VERSION_NAME}","id":"$deviceMac","lan":"$remoteLan","pin":"$passcode"}"""
+        val remoteQrPayload = """{"app":"KBoxKaraoke","ver":"${BuildConfig.VERSION_NAME}","id":"$deviceMac","lan":"$remoteLan","port":8765,"pin":"$passcode","url":"http://$remoteLan:8765/remote?room=$deviceMac&lan=$remoteLan&port=8765&code=$passcode"}"""
         QrCodeGenerator.generateBitmap(remoteQrPayload, 320)?.let { bmp ->
             ivRemoteQrBitmap.setImageBitmap(bmp)
         }
-        tvRemoteConfigCode.text = "ID: $deviceMac  ·  LAN: $remoteLan  ·  PIN: $passcode"
+        tvRemoteConfigCode.text = "ID: $deviceMac  ·  LAN: $remoteLan:8765  ·  PIN: $passcode"
 
         val dialog = AlertDialog.Builder(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
             .setView(dialogView)
@@ -2341,7 +2300,7 @@ class MainActivity : AppCompatActivity() {
             pendingInfo = info
             if (info == null) {
                 btnInstall.isEnabled = false
-                btnInstall.text = "Cập nhật ứng dụng KBOX 3.68.8"
+                btnInstall.text = "Cập nhật ứng dụng KBOX 3.68.9"
                 return
             }
             if (info.hasUpdate) {
@@ -2353,7 +2312,7 @@ class MainActivity : AppCompatActivity() {
                 btnSettings.text = "Cài đặt"
                 tvStatus.text = "Ứng dụng đang ở phiên bản mới nhất (v${BuildConfig.VERSION_NAME})."
                 btnInstall.isEnabled = false
-                btnInstall.text = "Cập nhật ứng dụng KBOX 3.68.8"
+                btnInstall.text = "Cập nhật ứng dụng KBOX 3.68.9"
             }
         }
 
@@ -2453,8 +2412,20 @@ class MainActivity : AppCompatActivity() {
             if (!immediate) delay(150)
             val corrected = SmartSearchHelper.autoCorrectQuery(rawQuery, getActiveSearchLang()).corrected
             val trimmed = corrected.trim()
-            val cleaned = if (trimmed.isBlank() || trimmed.equals("karaoke", ignoreCase = true)) {
-                "karaoke viet nam hay nhat"
+            val isDefaultFresh = trimmed.isBlank() || trimmed.equals("karaoke", ignoreCase = true)
+            val currentYear = java.util.Calendar.getInstance().get(java.util.Calendar.YEAR)
+            val freshPool = listOf(
+                "karaoke nhạc trẻ mới nhất $currentYear",
+                "karaoke hit mới nhất $currentYear",
+                "karaoke tuyển chọn mới nhất $currentYear",
+                "karaoke ballad mới nhất $currentYear",
+                "karaoke bolero mới nhất $currentYear",
+                "karaoke remix mới nhất $currentYear"
+            )
+            val cleaned = if (isDefaultFresh) {
+                val q = freshPool[freshYoutubeQueryIndex % freshPool.size]
+                freshYoutubeQueryIndex++
+                q
             } else {
                 trimmed
             }
@@ -2462,7 +2433,7 @@ class MainActivity : AppCompatActivity() {
             lastYoutubeQuery = trimmed
             if (activeTab == ActiveTab.YOUTUBE) renderCatalog()
 
-            val results = resolver.searchYoutube(cleaned)
+            val results = resolver.searchYoutube(cleaned, sortNew = isDefaultFresh)
             isSearchingYoutube = false
             if (results.isNotEmpty()) {
                 youtubeResults.clear()
@@ -2541,7 +2512,10 @@ class MainActivity : AppCompatActivity() {
         currentSong = song
         setPlayPauseUi(true)
         tvDuration.text = formatDuration(song.durationSec)
-        if (song.mediaUrl.startsWith("http") && song.mediaUrl.contains("soundcloud.com", ignoreCase = true) && !song.mediaUrl.endsWith(".mp3", ignoreCase = true) && !song.mediaUrl.endsWith(".m3u8", ignoreCase = true)) {
+        val isSoundCloudSource = song.sourceType == SourceType.SOUNDCLOUD ||
+            (song.mediaUrl.startsWith("http") && song.mediaUrl.contains("soundcloud.com", ignoreCase = true) && !song.mediaUrl.endsWith(".mp3", ignoreCase = true) && !song.mediaUrl.endsWith(".m3u8", ignoreCase = true))
+
+        if (isSoundCloudSource && !song.mediaUrl.endsWith(".mp3", ignoreCase = true) && !song.mediaUrl.endsWith(".m3u8", ignoreCase = true)) {
             autoSkipJob?.cancel()
             stopYoutubeEmbedded()
             idlePosterContainer.visibility = View.GONE
@@ -2573,30 +2547,61 @@ class MainActivity : AppCompatActivity() {
 
             // Resolve direct MP3/HLS stream for native Media3 ExoPlayer (reliable after APK install)
             uiScope.launch {
-                val directUrl = resolver.resolveSoundCloudStreamUrl(song.mediaUrl)
+                var targetPermalink = song.mediaUrl.trim()
+                if (!targetPermalink.startsWith("http")) {
+                    // Fallback offline SoundCloud item without URL -> search live right now
+                    val liveMatch = resolver.searchSoundCloud("${song.title} ${song.artist}").firstOrNull()
+                    if (currentSong?.id != song.id) return@launch
+                    if (liveMatch != null && liveMatch.mediaUrl.startsWith("http")) {
+                        targetPermalink = liveMatch.mediaUrl
+                        if (liveMatch.thumbnailUrl.startsWith("http") && artUrl.isEmpty()) {
+                            ThumbnailLoader.load(ivScArt, liveMatch.thumbnailUrl)
+                            ThumbnailLoader.load(ivScBg, liveMatch.thumbnailUrl)
+                        }
+                    }
+                }
+
+                val directUrl = if (targetPermalink.startsWith("http")) {
+                    resolver.resolveSoundCloudStreamUrl(targetPermalink)
+                } else null
                 if (currentSong?.id != song.id) return@launch
+
                 if (directUrl != null) {
                     isYoutubeMode = false
                     youtubeWebView.visibility = View.GONE
                     scCoverContainer.visibility = View.VISIBLE
                     playerManager.playStream(directUrl)
-                } else {
-                    // Fallback to SoundCloud player WebView behind opaque clean cover
+                } else if (targetPermalink.startsWith("http")) {
+                    // Fallback to SoundCloud Widget JS API with explicit READY -> play()
                     isYoutubeMode = true
                     isYoutubePlaying = true
                     activeYoutubeId = ""
                     playerManager.player.pause()
                     youtubeWebView.visibility = View.VISIBLE
                     scCoverContainer.visibility = View.VISIBLE
-                    val encoded = Uri.encode(song.mediaUrl)
+                    val encoded = Uri.encode(targetPermalink)
                     val embedHtml = """
-                        <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0"/></head>
+                        <!DOCTYPE html><html><head><meta name="viewport" content="width=device-width,initial-scale=1.0"/>
+                        <script src="https://w.soundcloud.com/player/api.js"></script></head>
                         <body style="margin:0;background:#000;overflow:hidden;">
-                        <iframe width="100%" height="100%" style="position:fixed;inset:0;border:0;" allow="autoplay"
+                        <iframe id="scFrame" width="100%" height="100%" style="position:fixed;inset:0;border:0;" allow="autoplay; encrypted-media"
                           src="https://w.soundcloud.com/player/?url=$encoded&auto_play=true&buying=false&liking=false&sharing=false&download=false&show_comments=false&show_playcount=false&show_user=false&show_artwork=false&show_reposts=false&show_teaser=false&hide_related=true&visual=false"></iframe>
+                        <script>
+                        try{
+                          var w=SC.Widget(document.getElementById('scFrame'));
+                          w.bind(SC.Widget.Events.READY,function(){w.setVolume(${youtubeVolumePercent.coerceIn(0, 100)});w.play();});
+                        }catch(e){}
+                        </script>
                         </body></html>
                     """.trimIndent()
                     youtubeWebView.loadDataWithBaseURL("https://w.soundcloud.com/", embedHtml, "text/html", "UTF-8", null)
+                } else {
+                    setPlayPauseUi(false)
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Không tải được luồng nhạc SoundCloud. Vui lòng kiểm tra mạng trên TV Box.",
+                        Toast.LENGTH_SHORT
+                    ).show()
                 }
             }
         } else if (song.mediaUrl.startsWith("http")) {
@@ -2647,49 +2652,45 @@ class MainActivity : AppCompatActivity() {
                 randomScore >= 85 -> "RẤT HAY!"
                 else -> "KHÁ LẮM!"
             }
-            val tickerText = "★ CHẤM ĐIỂM KARAOKE • $verdict • $randomScore ĐIỂM • CHÚC MỪNG BẠN ĐÃ HOÀN THÀNH BÀI HÁT ★"
-            fun startScoreTicker(topView: TextView, bottomView: TextView) {
-                topView.text = tickerText
-                bottomView.text = tickerText
-                topView.clearAnimation()
-                bottomView.clearAnimation()
-                val topAnim = TranslateAnimation(
-                    Animation.RELATIVE_TO_PARENT, 1f,
-                    Animation.RELATIVE_TO_SELF, -1f,
-                    Animation.RELATIVE_TO_SELF, 0f,
-                    Animation.RELATIVE_TO_SELF, 0f
-                ).apply {
-                    duration = 6500L
-                    interpolator = LinearInterpolator()
-                    repeatCount = Animation.INFINITE
-                }
-                val bottomAnim = TranslateAnimation(
-                    Animation.RELATIVE_TO_SELF, -1f,
-                    Animation.RELATIVE_TO_PARENT, 1f,
-                    Animation.RELATIVE_TO_SELF, 0f,
-                    Animation.RELATIVE_TO_SELF, 0f
-                ).apply {
-                    duration = 7000L
-                    interpolator = LinearInterpolator()
-                    repeatCount = Animation.INFINITE
-                }
-                topView.startAnimation(topAnim)
-                bottomView.startAnimation(bottomAnim)
-            }
             val pres = tvPresentation?.takeIf { it.isShowing }
-            if (pres != null) {
-                pres.scoreValue.text = randomScore.toString()
-                pres.scoreVerdict.text = verdict
-                pres.scoreOverlay.visibility = View.VISIBLE
-                startScoreTicker(pres.scoreTickerTop, pres.scoreTickerBottom)
-            } else {
-                tvScoreValue.text = randomScore.toString()
-                tvScoreVerdict.text = verdict
-                scoreOverlay.visibility = View.VISIBLE
-                startScoreTicker(tvScoreTickerTop, tvScoreTickerBottom)
+            val activeOverlay = pres?.scoreOverlay ?: scoreOverlay
+            val activeScoreTv = pres?.scoreValue ?: tvScoreValue
+            val activeVerdictTv = pres?.scoreVerdict ?: tvScoreVerdict
+
+            activeScoreTv.text = "60"
+            activeVerdictTv.text = "ĐANG CHẤM ĐIỂM..."
+            activeVerdictTv.setTextColor(Color.parseColor("#FDE68A"))
+            activeOverlay.visibility = View.VISIBLE
+
+            scoreRollJob?.cancel()
+            scoreRollJob = uiScope.launch {
+                // Phase 1: fast rolling numbers
+                repeat(16) {
+                    activeScoreTv.text = Random.nextInt(55, 101).toString()
+                    delay(55L)
+                }
+                // Phase 2: slowing down near the final result
+                for (step in 6 downTo 1) {
+                    val approx = (randomScore - step).coerceIn(50, 100)
+                    activeScoreTv.text = approx.toString()
+                    delay(100L)
+                }
+                // Phase 3: lock onto final score and show verdict
+                activeScoreTv.text = randomScore.toString()
+                activeVerdictTv.text = verdict
+                activeVerdictTv.setTextColor(
+                    Color.parseColor(
+                        when {
+                            randomScore >= 95 -> "#FCD34D"
+                            randomScore >= 90 -> "#38BDF8"
+                            randomScore >= 85 -> "#34D399"
+                            else -> "#A78BFA"
+                        }
+                    )
+                )
             }
             mainHandler.removeCallbacks(hideScoreRunnable)
-            mainHandler.postDelayed(hideScoreRunnable, 5_000L)
+            mainHandler.postDelayed(hideScoreRunnable, 5_500L)
         }
         if (queueSongs.isEmpty()) {
             // Hàng đợi trống: dừng phát và quay về ảnh Demo/Poster, không tự phát bài YouTube hay Server
@@ -3059,12 +3060,226 @@ class MainActivity : AppCompatActivity() {
         youtubeWebView.onResume()
     }
 
+    private fun startRemoteControlServer() {
+        if (remoteServer != null) return
+        val server = KboxRemoteServer(
+            port = 8765,
+            stateProvider = {
+                val prefs = getPosterPrefs()
+                val reqPass = prefs.getBoolean("require_passcode", false)
+                val qArr = JSONArray()
+                synchronized(queueSongs) {
+                    queueSongs.forEach { qArr.put(KboxRemoteServer.songToJson(it)) }
+                }
+                val playing = if (isYoutubeMode) isYoutubePlaying else playerManager.player.isPlaying
+                val vol = if (isYoutubeMode) youtubeVolumePercent else playerManager.volumePercent
+                val fxId = when (activeEffect) {
+                    EffectType.PETALS -> "fx-petals"
+                    EffectType.HEARTS -> "fx-hearts"
+                    EffectType.FIREWORKS -> "fx-fireworks"
+                    EffectType.SNOW -> "fx-snow"
+                    EffectType.NOTES -> "fx-notes"
+                    EffectType.SPARKLES -> "fx-sparkles"
+                    EffectType.NONE -> "fx-none"
+                }
+                val root = JSONObject()
+                    .put("deviceId", getOrCreateMacDeviceId())
+                    .put("deviceName", prefs.getString("device_name", "KBox-Karaoke").orEmpty().ifBlank { "KBox-Karaoke" })
+                    .put("requirePasscode", reqPass)
+                    .put("isPlaying", playing)
+                    .put("volume", vol)
+                    .put("vocalOn", playerManager.vocalOn)
+                    .put("activeEffectId", fxId)
+                    .put("queue", qArr)
+                currentSong?.let { root.put("currentSong", KboxRemoteServer.songToJson(it)) }
+                root
+            },
+            pinValidator = { provided ->
+                val reqPass = getPosterPrefs().getBoolean("require_passcode", false)
+                if (!reqPass) true else provided.trim() == getOrCreatePasscode()
+            },
+            commandHandler = { payload ->
+                mainHandler.post { handleRemoteCommand(payload) }
+            },
+            searchHandler = { source, query ->
+                runBlocking {
+                    runCatching {
+                        if (source == "SOUNDCLOUD") {
+                            resolver.searchSoundCloud(query)
+                        } else {
+                            resolver.searchYoutube(query, sortNew = query.isBlank())
+                        }
+                    }.getOrDefault(emptyList())
+                }
+            }
+        )
+        remoteServer = server
+        server.start()
+    }
+
+    private fun handleRemoteCommand(payload: JSONObject) {
+        when (payload.optString("type").uppercase()) {
+            "PLAY_SONG" -> {
+                payload.optJSONObject("song")?.let { KboxRemoteServer.songFromJson(it) }?.let { song ->
+                    resetAutoFullscreen()
+                    playSong(song)
+                }
+            }
+            "QUEUE_ADD" -> {
+                payload.optJSONObject("song")?.let { KboxRemoteServer.songFromJson(it) }?.let { song ->
+                    if (queueSongs.none { it.id == song.id }) {
+                        queueSongs.add(song)
+                        renderQueue()
+                    }
+                }
+            }
+            "QUEUE_PRIORITIZE" -> {
+                val idx = payload.optInt("queueIndex", -1)
+                val targetId = payload.optString("songId")
+                val foundIdx = when {
+                    idx in 1 until queueSongs.size -> idx
+                    targetId.isNotBlank() -> queueSongs.indexOfFirst { it.id == targetId }
+                    else -> -1
+                }
+                if (foundIdx in 1 until queueSongs.size) {
+                    val item = queueSongs.removeAt(foundIdx)
+                    queueSongs.add(0, item)
+                    renderQueue()
+                }
+            }
+            "QUEUE_REMOVE" -> {
+                val idx = payload.optInt("queueIndex", -1)
+                val targetId = payload.optString("songId")
+                val foundIdx = when {
+                    idx in 0 until queueSongs.size -> idx
+                    targetId.isNotBlank() -> queueSongs.indexOfFirst { it.id == targetId }
+                    else -> -1
+                }
+                if (foundIdx in 0 until queueSongs.size) {
+                    queueSongs.removeAt(foundIdx)
+                    renderQueue()
+                }
+            }
+            "QUEUE_CLEAR" -> {
+                queueSongs.clear()
+                renderQueue()
+            }
+            "TOGGLE_PLAY" -> {
+                if (currentSong == null) {
+                    if (queueSongs.isNotEmpty()) playNextSong()
+                } else if (isYoutubeMode) {
+                    if (isYoutubePlaying) {
+                        evalYoutubeJs("if(ytPlayer)ytPlayer.pauseVideo();")
+                        isYoutubePlaying = false
+                        setPlayPauseUi(false)
+                    } else {
+                        evalYoutubeJs("if(ytPlayer)ytPlayer.playVideo();")
+                        isYoutubePlaying = true
+                        setPlayPauseUi(true)
+                    }
+                } else {
+                    setPlayPauseUi(playerManager.togglePlayPause())
+                }
+            }
+            "PLAY" -> {
+                if (currentSong != null) {
+                    if (isYoutubeMode) {
+                        evalYoutubeJs("if(ytPlayer)ytPlayer.playVideo();")
+                        isYoutubePlaying = true
+                    } else {
+                        playerManager.player.play()
+                    }
+                    setPlayPauseUi(true)
+                }
+            }
+            "PAUSE" -> {
+                if (currentSong != null) {
+                    if (isYoutubeMode) {
+                        evalYoutubeJs("if(ytPlayer)ytPlayer.pauseVideo();")
+                        isYoutubePlaying = false
+                    } else {
+                        playerManager.player.pause()
+                    }
+                    setPlayPauseUi(false)
+                }
+            }
+            "NEXT" -> playNextSong()
+            "REPLAY" -> {
+                if (currentSong != null) {
+                    if (isYoutubeMode) {
+                        evalYoutubeJs("if(ytPlayer){ytPlayer.seekTo(0,true);ytPlayer.playVideo();}")
+                        youtubeCurrentSec = 0
+                        isYoutubePlaying = true
+                    } else {
+                        playerManager.replay()
+                    }
+                    setPlayPauseUi(true)
+                }
+            }
+            "STOP" -> {
+                stopYoutubeEmbedded()
+                playerManager.player.stop()
+                currentSong = null
+                showIdlePosterState()
+                setPlayPauseUi(false)
+            }
+            "VOLUME_UP" -> {
+                val pct = playerManager.adjustVolumeByStep(+5)
+                youtubeVolumePercent = pct
+                if (isYoutubeMode) evalYoutubeJs("if(ytPlayer)ytPlayer.setVolume($pct);")
+                showVolumeOsd(pct)
+            }
+            "VOLUME_DOWN" -> {
+                val pct = playerManager.adjustVolumeByStep(-5)
+                youtubeVolumePercent = pct
+                if (isYoutubeMode) evalYoutubeJs("if(ytPlayer)ytPlayer.setVolume($pct);")
+                showVolumeOsd(pct)
+            }
+            "VOLUME_SET" -> {
+                val pct = playerManager.setVolumePercent(payload.optInt("volume", 80))
+                youtubeVolumePercent = pct
+                if (isYoutubeMode) evalYoutubeJs("if(ytPlayer)ytPlayer.setVolume($pct);")
+                showVolumeOsd(pct)
+            }
+            "TOGGLE_VOCAL" -> {
+                if (isYoutubeMode) {
+                    showVocalOsd("BEAT YOUTUBE")
+                } else if (currentSong != null) {
+                    val vocalOn = playerManager.toggleVocalTrack()
+                    setVocalUi(vocalOn)
+                    showVocalOsd(if (vocalOn) "MUSIC" else "KARAOKE")
+                }
+            }
+            "SET_EFFECT" -> {
+                val fx = when (payload.optString("effectId")) {
+                    "fx-petals" -> EffectType.PETALS
+                    "fx-hearts" -> EffectType.HEARTS
+                    "fx-fireworks" -> EffectType.FIREWORKS
+                    "fx-snow" -> EffectType.SNOW
+                    "fx-notes" -> EffectType.NOTES
+                    "fx-sparkles" -> EffectType.SPARKLES
+                    else -> EffectType.NONE
+                }
+                activeEffect = fx
+                if (::effectOverlay.isInitialized) effectOverlay.setEffect(fx)
+                mainHandler.removeCallbacks(autoOffEffectRunnable)
+                if (fx != EffectType.NONE) {
+                    mainHandler.postDelayed(autoOffEffectRunnable, 5_000L)
+                }
+                if (activeTab == ActiveTab.EFFECTS) renderCatalog()
+            }
+        }
+    }
+
     override fun onDestroy() {
         super.onDestroy()
+        remoteServer?.stop()
+        remoteServer = null
         displayManager?.unregisterDisplayListener(displayListener)
         runCatching { tvPresentation?.dismiss() }
         tvPresentation = null
         mainHandler.removeCallbacksAndMessages(null)
+        scoreRollJob?.cancel()
         autoSkipJob?.cancel()
         uiScope.cancel()
         youtubeWebView.destroy()

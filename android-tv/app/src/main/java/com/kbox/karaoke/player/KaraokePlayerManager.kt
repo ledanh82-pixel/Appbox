@@ -1,26 +1,49 @@
 package com.kbox.karaoke.player
 
 import android.content.Context
+import androidx.annotation.OptIn
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 
 /**
  * Native Media3 ExoPlayer controller:
- * - Phát luồng video/audio trực tiếp (Server MP4/HLS, YouTube stream đã giải mã, SoundCloud)
- * - Không logo YouTube, không nút "Video khác", không quảng cáo WebView
+ * - Phát luồng video/audio trực tiếp (Server MP4/HLS, YouTube stream đã giải mã, SoundCloud MP3/HLS)
+ * - Gắn User-Agent & hỗ trợ redirect HTTPS cho CDN SoundCloud / server nội bộ
+ * - Tự nhận diện HLS (.m3u8 / cf-hls-media.sndcdn.com) để phát ổn định sau khi cài APK
  * - Hỗ trợ chuyển Track 1 (Beat) / Track 2 (Có lời) và chỉnh âm lượng theo bước 5%
- * - Tự động báo lỗi bản quyền / không phát được để qua bài tiếp theo
  */
+@OptIn(UnstableApi::class)
 class KaraokePlayerManager(
     context: Context,
     private val onSongEnded: () -> Unit = {},
     private val onPlaybackError: (String) -> Unit = {}
 ) {
+    private val httpDataSourceFactory = DefaultHttpDataSource.Factory()
+        .setUserAgent(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+        )
+        .setAllowCrossProtocolRedirects(true)
+        .setConnectTimeoutMs(12_000)
+        .setReadTimeoutMs(15_000)
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpDataSourceFactory))
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                .build(),
+            true
+        )
         .setHandleAudioBecomingNoisy(true)
         .build()
 
@@ -47,8 +70,19 @@ class KaraokePlayerManager(
 
     fun playStream(streamUrl: String) {
         if (streamUrl.isBlank()) return
-        val item = MediaItem.fromUri(streamUrl)
-        player.setMediaItem(item)
+        val lower = streamUrl.lowercase()
+        val isHls = lower.contains(".m3u8") ||
+            lower.contains("cf-hls-media") ||
+            lower.contains("hls-media") ||
+            lower.contains("/playlist") ||
+            lower.contains("application/vnd.apple.mpegurl")
+        val builder = MediaItem.Builder().setUri(streamUrl)
+        if (isHls) {
+            builder.setMimeType(MimeTypes.APPLICATION_M3U8)
+        } else if (lower.contains(".mp3") || lower.contains("cf-media.sndcdn.com")) {
+            builder.setMimeType(MimeTypes.AUDIO_MPEG)
+        }
+        player.setMediaItem(builder.build())
         player.prepare()
         player.playWhenReady = true
     }

@@ -200,25 +200,6 @@
             android:layout_width="match_parent"
             android:layout_height="match_parent" />
 
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="top"
-            android:background="#66000000"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp">
-
-            <TextView
-                android:id="@+id/tvOutScoreTickerTop"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:singleLine="true"
-                android:text="★ CHẤM ĐIỂM KARAOKE • CHÚC MỪNG BẠN • TUYỆT VỜI ★"
-                android:textColor="#FDE68A"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-        </FrameLayout>
-
         <LinearLayout
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
@@ -253,29 +234,10 @@
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="2dp"
-                android:text="XUẤT SẮC!"
+                android:text="ĐANG CHẤM ĐIỂM..."
                 android:textColor="#38BDF8"
                 android:textSize="15sp"
                 android:textStyle="bold" />
         </LinearLayout>
-
-        <FrameLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_gravity="bottom"
-            android:background="#66000000"
-            android:paddingTop="8dp"
-            android:paddingBottom="8dp">
-
-            <TextView
-                android:id="@+id/tvOutScoreTickerBottom"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:singleLine="true"
-                android:text="★ CHẤM ĐIỂM KARAOKE • CHÚC MỪNG BẠN • TUYỆT VỜI ★"
-                android:textColor="#FFFFFF"
-                android:textSize="16sp"
-                android:textStyle="bold" />
-        </FrameLayout>
     </FrameLayout>
 </FrameLayout>

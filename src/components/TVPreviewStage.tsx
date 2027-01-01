@@ -25,7 +25,7 @@ import {
   WifiOff,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { getAppStrings } from '../utils/i18n';
 import {
   formatDuration,
@@ -236,7 +236,15 @@ export function TVPreviewStage({
   const [liveYtLoading, setLiveYtLoading] = useState(false);
   const [liveYtError, setLiveYtError] = useState<string | null>(null);
   const [liveYtFilteredCount, setLiveYtFilteredCount] = useState(0);
-  const [ytSearchNonce, setYtSearchNonce] = useState(0);
+  const [ytSearchNonce, setYtSearchNonce] = useState<number>(() => {
+    try {
+      const next = (Number(localStorage.getItem('kbox_yt_fresh_seed_v1') || '0') + 1) % 10000;
+      localStorage.setItem('kbox_yt_fresh_seed_v1', String(next));
+      return next;
+    } catch {
+      return Math.floor(Date.now() / 1000) % 100;
+    }
+  });
   const [liveScResults, setLiveScResults] = useState<DemoSong[]>([]);
   const [liveScLoading, setLiveScLoading] = useState(false);
   const [liveScError, setLiveScError] = useState<string | null>(null);
@@ -320,6 +328,14 @@ export function TVPreviewStage({
     setAppBootActive(true);
     onChangeScreenMode('home');
 
+    // Always rotate & force-refresh YouTube feed on app boot so new songs load immediately
+    const nextSeed = ytSearchNonce + 1;
+    try {
+      localStorage.setItem('kbox_yt_fresh_seed_v1', String(nextSeed % 10000));
+    } catch {}
+    setYtSearchNonce(nextSeed);
+    fetchFreshYoutubeFeed(nextSeed, true);
+
     // Check for newer app version online during boot splash
     fetch(
       `/api/app-update/check?url=${encodeURIComponent(
@@ -328,8 +344,12 @@ export function TVPreviewStage({
     )
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data?.versionName && Number(data.versionCode) > 1) {
-          setBootUpdateVersion(String(data.versionName));
+        if (
+          data?.versionName &&
+          String(data.versionName).trim() !== '3.68.9' &&
+          Number(data.versionCode) > 1
+        ) {
+          setBootUpdateVersion(String(data.versionName).trim());
         }
       })
       .catch(() => {});
@@ -349,6 +369,74 @@ export function TVPreviewStage({
       }
     }, 100);
   };
+
+  const fetchFreshYoutubeFeed = useCallback(
+    async (seed: number, forceFresh = false) => {
+      const currentYear = new Date().getFullYear();
+      const freshQueries = [
+        `karaoke nhạc trẻ mới nhất ${currentYear}`,
+        `karaoke hit mới nhất ${currentYear}`,
+        `karaoke tuyển chọn mới nhất ${currentYear}`,
+        `karaoke ballad mới nhất ${currentYear}`,
+        `karaoke bolero mới nhất ${currentYear}`,
+        `karaoke remix mới nhất ${currentYear}`,
+      ];
+      const q = freshQueries[Math.abs(seed) % freshQueries.length];
+      setLiveYtLoading(true);
+      setLiveYtError(null);
+      try {
+        const res = await fetch(
+          `/api/youtube/search?q=${encodeURIComponent(q)}&embedOnly=1&sort=new&seed=${encodeURIComponent(
+            String(seed)
+          )}${forceFresh ? '&fresh=1' : ''}&_t=${Date.now()}`,
+          { cache: 'no-store' }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          results?: {
+            youtubeId: string;
+            title: string;
+            channel: string;
+            durationSec: number;
+          }[];
+          filteredOutCount?: number;
+        };
+        const mapped: DemoSong[] = (data.results ?? []).map((item, idx) => ({
+          id: `yt-live-${item.youtubeId}`,
+          code: `YT-${String(idx + 1).padStart(2, '0')}`,
+          title: item.title,
+          singer: item.channel || 'YouTube',
+          author: item.channel || 'YouTube',
+          tone: 'NAM',
+          sourceType: 'YOUTUBE',
+          mediaUrl: '',
+          youtubeId: item.youtubeId,
+          youtubeCategory: 'KARAOKE',
+          vocalMode: 'BEAT_ONLY',
+          durationSec: item.durationSec || 240,
+          updatedAt: new Date().toISOString().slice(0, 10),
+          playCount: 0,
+        }));
+        if (mapped.length > 0) {
+          setLiveYtResults(mapped);
+          setLiveYtFilteredCount(
+            typeof data.filteredOutCount === 'number' ? data.filteredOutCount : 0
+          );
+        }
+      } catch {
+        // Keep current list on transient network error
+      } finally {
+        setLiveYtLoading(false);
+      }
+    },
+    []
+  );
+
+  // Preload fresh new YouTube karaoke songs automatically every time the app starts
+  useEffect(() => {
+    fetchFreshYoutubeFeed(ytSearchNonce, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -636,10 +724,20 @@ export function TVPreviewStage({
     const raw = searchQuery.trim();
     if (isSoundCloudUrl(raw)) return;
     const { corrected } = autoCorrectQuery(raw, activeSearchLang);
-    const effectiveQuery =
-      !corrected || corrected.toLowerCase() === 'karaoke'
-        ? 'karaoke việt nam hay nhất'
-        : corrected;
+    const isDefaultFresh =
+      !corrected || corrected.toLowerCase() === 'karaoke';
+    const currentYear = new Date().getFullYear();
+    const freshQueries = [
+      `karaoke nhạc trẻ mới nhất ${currentYear}`,
+      `karaoke hit mới nhất ${currentYear}`,
+      `karaoke tuyển chọn mới nhất ${currentYear}`,
+      `karaoke ballad mới nhất ${currentYear}`,
+      `karaoke bolero mới nhất ${currentYear}`,
+      `karaoke remix mới nhất ${currentYear}`,
+    ];
+    const effectiveQuery = isDefaultFresh
+      ? freshQueries[Math.abs(ytSearchNonce) % freshQueries.length]
+      : corrected;
 
     let cancelled = false;
     const controller = new AbortController();
@@ -650,8 +748,12 @@ export function TVPreviewStage({
       setLiveYtError(null);
       try {
         const res = await fetch(
-          `/api/youtube/search?q=${encodeURIComponent(effectiveQuery)}&embedOnly=1`,
-          { signal: controller.signal }
+          `/api/youtube/search?q=${encodeURIComponent(effectiveQuery)}&embedOnly=1${
+            isDefaultFresh
+              ? `&sort=new&fresh=1&seed=${encodeURIComponent(String(ytSearchNonce))}&_t=${Date.now()}`
+              : ''
+          }`,
+          { signal: controller.signal, cache: 'no-store' }
         );
         if (!res.ok) {
           throw new Error('Không thể tải kết quả tìm kiếm YouTube.');
@@ -2091,7 +2193,7 @@ export function TVPreviewStage({
                             ref={ytFrameRef}
                             key={`mini-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
                             onLoad={(e) => handleYoutubeIframeLoad(e.currentTarget)}
-                            className="pointer-events-none absolute left-1/2 top-1/2 h-[146%] w-[146%] -translate-x-1/2 -translate-y-1/2"
+                            className="pointer-events-none absolute inset-0 h-full w-full"
                             src={`https://www.youtube-nocookie.com/embed/${
                               currentSong.youtubeId || 'Zzn9-ATB9aU'
                             }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1&vq=${
@@ -2292,29 +2394,29 @@ export function TVPreviewStage({
                       </div>
                     )}
 
-                    {/* Transient Volume OSD slider shown ONLY after tapping Giảm / Tăng */}
+                    {/* Transient vertical Volume OSD slider on the right edge */}
                     {showVolumeOsd && (
-                      <div className="pointer-events-none absolute inset-x-4 bottom-3 z-20 flex justify-center">
-                        <div className="flex w-full max-w-[230px] items-center gap-2.5 rounded-lg bg-[#0B0D10]/85 px-3 py-2 ring-1 ring-white/20 backdrop-blur-sm shadow-xl">
-                          {volume <= 0 ? (
-                            <VolumeX size={14} className="shrink-0 text-slate-300" />
-                          ) : volume < 50 ? (
-                            <Volume1 size={14} className="shrink-0 text-white" />
-                          ) : (
-                            <Volume2 size={14} className="shrink-0 text-white" />
-                          )}
-                          <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-white/20">
+                      <div className="pointer-events-none absolute right-2.5 top-1/2 z-20 -translate-y-1/2">
+                        <div className="flex flex-col items-center gap-2 rounded-xl bg-[#0B0D10]/85 px-2 py-2.5 ring-1 ring-white/20 backdrop-blur-sm shadow-xl">
+                          <span className="font-mono text-[10px] font-bold tabular-nums text-white leading-none">
+                            {volume}%
+                          </span>
+                          <div className="relative h-24 w-1.5 overflow-hidden rounded-full bg-white/20">
                             <div
-                              className="h-full rounded-full transition-all duration-150"
+                              className="absolute inset-x-0 bottom-0 rounded-full transition-all duration-150"
                               style={{
-                                width: `${Math.max(0, Math.min(100, volume))}%`,
+                                height: `${Math.max(0, Math.min(100, volume))}%`,
                                 backgroundColor: settings.accentColor,
                               }}
                             />
                           </div>
-                          <span className="font-mono text-[11px] font-semibold tabular-nums text-white w-8 text-right shrink-0">
-                            {volume}%
-                          </span>
+                          {volume <= 0 ? (
+                            <VolumeX size={13} className="shrink-0 text-slate-300" />
+                          ) : volume < 50 ? (
+                            <Volume1 size={13} className="shrink-0 text-white" />
+                          ) : (
+                            <Volume2 size={13} className="shrink-0 text-white" />
+                          )}
                         </div>
                       </div>
                     )}
@@ -2666,7 +2768,7 @@ export function TVPreviewStage({
                         ref={ytFrameRef}
                         key={`full-${currentSong.youtubeId}-${youtubeSeekStart}-${replayToken}`}
                         onLoad={(e) => handleYoutubeIframeLoad(e.currentTarget)}
-                        className="pointer-events-none absolute left-1/2 top-1/2 h-[128%] w-[128%] -translate-x-1/2 -translate-y-1/2"
+                        className="pointer-events-none absolute inset-0 h-full w-full"
                         src={`https://www.youtube-nocookie.com/embed/${
                           currentSong.youtubeId || 'Zzn9-ATB9aU'
                         }?autoplay=1&start=${youtubeSeekStart}&controls=0&rel=0&modestbranding=1&cc_load_policy=0&cc_lang_pref=none&iv_load_policy=3&fs=0&disablekb=1&enablejsapi=1&playsinline=1${youtubeOriginParam}`}
@@ -2974,39 +3076,67 @@ export function TVPreviewStage({
             />
           )}
 
-          {/* Timed App Boot Splash with bottom-left version & new update notice */}
+          {/* Pre-App Boot Loader with top-left emblem & data-loading notice and bottom-left version/update banner */}
           {appBootActive && screenMode !== 'boot' && (
-            <div className="absolute inset-0 z-50 flex flex-col items-center justify-center bg-[#090B0F]">
-              <div className="flex flex-col items-center gap-3 px-6 text-center">
-                <SquareAppIcon config={appIcon} size={compact ? 56 : 72} />
-                <div className="font-display text-lg sm:text-xl font-bold text-white">
-                  {appIcon.appName || 'KaraokeBox Studio'}
-                </div>
-                <div className="h-1.5 w-52 overflow-hidden rounded-full bg-white/10">
+            <div className="absolute inset-0 z-50 overflow-hidden bg-[#06090F]">
+              {/* Subtle radial glow framing the top-left loader */}
+              <div
+                className="pointer-events-none absolute -left-24 -top-24 h-72 w-72 rounded-full opacity-25 blur-3xl"
+                style={{ backgroundColor: settings.accentColor }}
+              />
+              <div className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.03] via-transparent to-black/50" />
+
+              {/* Top-left emblem image + loading data notification */}
+              <div className="absolute left-5 top-5 flex items-center gap-3.5 rounded-xl bg-black/45 px-3.5 py-2.5 ring-1 ring-white/15 backdrop-blur-md shadow-xl">
+                <div className="relative shrink-0">
+                  <SquareAppIcon config={appIcon} size={compact ? 42 : 52} />
                   <div
-                    className="h-full rounded-full transition-all duration-100"
-                    style={{
-                      width: `${appBootProgress}%`,
-                      backgroundColor: settings.accentColor,
-                    }}
+                    className="pointer-events-none absolute -bottom-1 -right-1 h-4 w-4 rounded-full border-2 border-[#06090F] border-t-amber-400 animate-spin"
+                    style={{ borderTopColor: settings.accentColor }}
                   />
                 </div>
-                <div className="text-xs text-slate-400 tabular-nums">
-                  {appBootRemSec > 0
-                    ? `Đang khởi động ứng dụng... (${appBootRemSec}s)`
-                    : 'Sẵn sàng!'}
+                <div className="flex flex-col gap-1 min-w-[170px] sm:min-w-[215px]">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-bold text-white tracking-wide">
+                      Đang truy cập vào dữ liệu...
+                    </span>
+                  </div>
+                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/12">
+                    <div
+                      className="h-full rounded-full transition-all duration-100"
+                      style={{
+                        width: `${appBootProgress}%`,
+                        backgroundColor: settings.accentColor,
+                      }}
+                    />
+                  </div>
+                  <div className="text-[10px] font-medium text-slate-300 tabular-nums">
+                    {appBootRemSec > 0
+                      ? `Đang đồng bộ hệ thống · ${appBootProgress}% (${appBootRemSec}s)`
+                      : 'Hoàn tất truy cập dữ liệu!'}
+                  </div>
                 </div>
               </div>
 
-              {/* Bottom-left version & update notification */}
-              <div className="pointer-events-none absolute bottom-4 left-5 flex flex-col gap-0.5 text-left">
-                <div className="text-[11px] font-bold text-slate-200">
-                  Phiên bản: KBOX 3.68.8
+              {/* Understated centered brand watermark */}
+              <div className="pointer-events-none flex h-full w-full flex-col items-center justify-center opacity-20 select-none">
+                <div className="font-display text-3xl sm:text-5xl font-black tracking-[0.2em] text-white">
+                  KBOX
                 </div>
+                <div className="mt-1 text-[10px] sm:text-xs font-semibold uppercase tracking-[0.35em] text-slate-400">
+                  {appIcon.appName || 'KaraokeBox Studio'}
+                </div>
+              </div>
+
+              {/* Bottom-left version & new update notice */}
+              <div className="pointer-events-none absolute bottom-4 left-5 flex flex-wrap items-center gap-1.5 rounded-lg bg-black/50 px-3 py-1.5 ring-1 ring-white/10 backdrop-blur-sm">
+                <span className="text-[11px] sm:text-xs font-bold tracking-wide text-slate-100">
+                  KBOX 3.68.9
+                </span>
                 {bootUpdateVersion && (
-                  <div className="text-[11px] font-bold text-amber-300">
-                    Cập nhật ứng dụng phiên bản mới VERSION {bootUpdateVersion}
-                  </div>
+                  <span className="text-[11px] sm:text-xs font-bold tracking-wide text-amber-300">
+                    (CẬP NHẬT ỨNG DỤNG {bootUpdateVersion})
+                  </span>
                 )}
               </div>
             </div>
@@ -3027,7 +3157,13 @@ export function TVPreviewStage({
             <button
               key={mode.id}
               type="button"
-              onClick={() => onChangeScreenMode(mode.id)}
+              onClick={() => {
+                if (screenMode === 'boot' && mode.id === 'home') {
+                  launchAppWithSplash();
+                } else {
+                  onChangeScreenMode(mode.id);
+                }
+              }}
               style={
                 screenMode === mode.id
                   ? { backgroundColor: settings.accentColor, color: '#FFFFFF' }
@@ -3042,6 +3178,14 @@ export function TVPreviewStage({
               {mode.label}
             </button>
           ))}
+          <button
+            type="button"
+            onClick={launchAppWithSplash}
+            className="rounded-md px-2.5 py-1.5 text-xs font-medium text-amber-300 hover:bg-white/10 transition-colors whitespace-nowrap shrink-0"
+            title="Xem màn hình Load Bootloader"
+          >
+            Load Boot
+          </button>
         </div>
 
         <div className="text-xs text-slate-400 tabular-nums">

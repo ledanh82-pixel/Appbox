@@ -52,10 +52,6 @@ class TvOutputPresentation(
         private set
     lateinit var scoreVerdict: TextView
         private set
-    lateinit var scoreTickerTop: TextView
-        private set
-    lateinit var scoreTickerBottom: TextView
-        private set
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,7 +71,5 @@ class TvOutputPresentation(
         scoreOverlay = findViewById(R.id.tvOutScoreOverlay)
         scoreValue = findViewById(R.id.tvOutScoreValue)
         scoreVerdict = findViewById(R.id.tvOutScoreVerdict)
-        scoreTickerTop = findViewById(R.id.tvOutScoreTickerTop)
-        scoreTickerBottom = findViewById(R.id.tvOutScoreTickerBottom)
     }
 }
