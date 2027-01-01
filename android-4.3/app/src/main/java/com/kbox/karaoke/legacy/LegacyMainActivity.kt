@@ -68,6 +68,17 @@ class LegacyMainActivity : Activity() {
     private lateinit var scoreOverlay: FrameLayout
     private lateinit var tvScoreNumber: TextView
     private lateinit var tvScoreVerdict: TextView
+    private lateinit var activationOverlay: FrameLayout
+    private lateinit var tvActBadge: TextView
+    private lateinit var tvActCode: TextView
+    private lateinit var tvActStatus: TextView
+    private val defaultLicenseServer = "https://ais-pre-n2jr6daoquauww5jykkorl-225676139368.asia-east1.run.app"
+    private val licensePollRunnable = object : Runnable {
+        override fun run() {
+            checkLicenseLegacy(false)
+            mainHandler.postDelayed(this, 4500L)
+        }
+    }
 
     private val hideVolRunnable = Runnable { volOsdWrap.visibility = View.GONE }
     private val hideScoreRunnable = Runnable { scoreOverlay.visibility = View.GONE }
@@ -108,11 +119,137 @@ class LegacyMainActivity : Activity() {
         bindViews()
         setupWebView()
         setupButtons()
+        initActivationGateLegacy()
         startBootLoader()
         loadFreshYoutube("")
         loadSoundCloud("")
         checkForUpdate()
         startRemoteServer()
+    }
+
+    private fun initActivationGateLegacy() {
+        val prefs = getSharedPreferences("kbox_l43_prefs", Context.MODE_PRIVATE)
+        val cachedAllowed = prefs.getBoolean("license_approved_cached", false)
+        val cachedExpiry = prefs.getLong("license_expires_at", 0L)
+        val cachedCode = prefs.getString("license_code_cached", "").orEmpty()
+        val allowed = cachedAllowed && (cachedExpiry <= 0L || cachedExpiry > System.currentTimeMillis())
+        if (cachedCode.isNotBlank()) {
+            tvActCode.text = if (cachedCode.length == 6) "${cachedCode.substring(0, 3)}  ${cachedCode.substring(3)}" else cachedCode
+        }
+        activationOverlay.visibility = if (allowed) View.GONE else View.VISIBLE
+        findViewById<Button>(R.id.l43BtnActRetry).setOnClickListener { checkLicenseLegacy(true) }
+        findViewById<Button>(R.id.l43BtnActServer).setOnClickListener { showLicenseServerDialogLegacy() }
+        mainHandler.removeCallbacks(licensePollRunnable)
+        mainHandler.post(licensePollRunnable)
+    }
+
+    private fun getLegacyDeviceId(): String {
+        val prefs = getSharedPreferences("kbox_l43_prefs", Context.MODE_PRIVATE)
+        val saved = prefs.getString("license_device_id", "").orEmpty()
+        if (saved.isNotBlank()) return saved
+        val id = "l43-" + java.util.UUID.randomUUID().toString().replace("-", "").take(12)
+        prefs.edit().putString("license_device_id", id).apply()
+        return id
+    }
+
+    private fun getLegacyLicenseServer(): String {
+        return getSharedPreferences("kbox_l43_prefs", Context.MODE_PRIVATE)
+            .getString("license_server_url", defaultLicenseServer)
+            .orEmpty().trim().trimEnd('/').ifBlank { defaultLicenseServer }
+    }
+
+    private fun showLicenseServerDialogLegacy() {
+        val input = EditText(this).apply {
+            setText(getLegacyLicenseServer())
+            hint = "https://... hoặc http://192.168.1.10:3000"
+            isSingleLine = true
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(32, 16, 32, 8)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Cấu hình máy chủ cấp quyền")
+            .setView(wrap)
+            .setPositiveButton("Lưu") { _, _ ->
+                val next = input.text.toString().trim().trimEnd('/')
+                if (next.startsWith("http://") || next.startsWith("https://")) {
+                    getSharedPreferences("kbox_l43_prefs", Context.MODE_PRIVATE)
+                        .edit().putString("license_server_url", next).apply()
+                    checkLicenseLegacy(true)
+                } else {
+                    Toast.makeText(this, "URL không hợp lệ.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun checkLicenseLegacy(isManual: Boolean) {
+        val base = getLegacyLicenseServer()
+        val prefs = getSharedPreferences("kbox_l43_prefs", Context.MODE_PRIVATE)
+        val cachedCode = prefs.getString("license_code_cached", "").orEmpty()
+        val deviceId = getLegacyDeviceId()
+        if (isManual) tvActStatus.text = "Đang kiểm tra với máy chủ..."
+        ioPool.execute {
+            val resp = runCatching {
+                val conn = java.net.URL("$base/api/license/register").openConnection() as java.net.HttpURLConnection
+                if (conn is javax.net.ssl.HttpsURLConnection) {
+                    runCatching { conn.sslSocketFactory = Tls12SocketFactory.build() }
+                }
+                try {
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 5000
+                    conn.readTimeout = 7000
+                    conn.doOutput = true
+                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    val payload = JSONObject()
+                        .put("deviceId", deviceId)
+                        .put("deviceName", "KBOX Android 4.3")
+                        .put("appVersion", currentVersion)
+                        .put("platform", "Android 4.3-5.x")
+                        .put("code", cachedCode)
+                    java.io.OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(payload.toString()) }
+                    if (conn.responseCode !in 200..299) null
+                    else java.io.BufferedReader(java.io.InputStreamReader(conn.inputStream, "UTF-8")).use { JSONObject(it.readText()) }
+                } finally {
+                    conn.disconnect()
+                }
+            }.getOrNull()
+            mainHandler.post {
+                if (resp == null) {
+                    if (isManual) tvActStatus.text = "Chưa kết nối được máy chủ: $base"
+                    return@post
+                }
+                val code = resp.optString("code")
+                val displayCode = resp.optString("displayCode", code)
+                val status = resp.optString("status", "pending")
+                val allowed = resp.optBoolean("allowed", false)
+                val expiresAt = if (resp.isNull("expiresAt")) 0L else resp.optLong("expiresAt", 0L)
+                prefs.edit()
+                    .putString("license_code_cached", code)
+                    .putBoolean("license_approved_cached", allowed)
+                    .putLong("license_expires_at", expiresAt)
+                    .apply()
+                if (code.isNotBlank()) tvActCode.text = displayCode
+                if (allowed) {
+                    activationOverlay.visibility = View.GONE
+                } else {
+                    activationOverlay.visibility = View.VISIBLE
+                    tvActBadge.text = when (status) {
+                        "revoked" -> "ĐÃ THU HỒI QUYỀN TRUY CẬP"
+                        "expired" -> "ĐÃ HẾT HẠN SỬ DỤNG"
+                        else -> "CHỜ CẤP QUYỀN TRUY CẬP"
+                    }
+                    tvActStatus.text = when (status) {
+                        "revoked" -> "Thiết bị đã bị khóa từ Quản lý cấp quyền."
+                        "expired" -> "Gói sử dụng đã hết hạn."
+                        else -> "Đang chờ cấp quyền từ Quản lý truy cập..."
+                    }
+                }
+            }
+        }
     }
 
     private fun bindViews() {
@@ -131,6 +268,10 @@ class LegacyMainActivity : Activity() {
         scoreOverlay = findViewById(R.id.l43ScoreOverlay)
         tvScoreNumber = findViewById(R.id.l43TvScoreNumber)
         tvScoreVerdict = findViewById(R.id.l43TvScoreVerdict)
+        activationOverlay = findViewById(R.id.l43ActivationOverlay)
+        tvActBadge = findViewById(R.id.l43TvActBadge)
+        tvActCode = findViewById(R.id.l43TvActCode)
+        tvActStatus = findViewById(R.id.l43TvActStatus)
     }
 
     @Suppress("DEPRECATION")

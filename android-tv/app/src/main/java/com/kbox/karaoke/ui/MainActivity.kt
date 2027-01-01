@@ -152,6 +152,21 @@ class MainActivity : AppCompatActivity() {
     private lateinit var tvScoreValue: TextView
     private lateinit var tvScoreVerdict: TextView
     private lateinit var standbyOverlay: FrameLayout
+    private lateinit var activationOverlay: FrameLayout
+    private lateinit var tvActBadge: TextView
+    private lateinit var tvActCode: TextView
+    private lateinit var tvActStatus: TextView
+    private lateinit var ivActQr: ImageView
+    private lateinit var btnActRetry: Button
+    private lateinit var btnActServer: Button
+    private var isLicenseApproved: Boolean = false
+    private val defaultLicenseServerUrl = "https://ais-pre-n2jr6daoquauww5jykkorl-225676139368.asia-east1.run.app"
+    private val licensePollRunnable = object : Runnable {
+        override fun run() {
+            checkLicenseWithServer(isManual = false)
+            mainHandler.postDelayed(this, 4500L)
+        }
+    }
     private lateinit var bootSplashOverlay: FrameLayout
     private lateinit var pbBootSplash: ProgressBar
     private lateinit var tvBootSplashStatus: TextView
@@ -436,6 +451,15 @@ class MainActivity : AppCompatActivity() {
         tvScoreValue = findViewById(R.id.tvScoreValue)
         tvScoreVerdict = findViewById(R.id.tvScoreVerdict)
         standbyOverlay = findViewById(R.id.standbyOverlay)
+        activationOverlay = findViewById(R.id.activationOverlay)
+        tvActBadge = findViewById(R.id.tvActBadge)
+        tvActCode = findViewById(R.id.tvActCode)
+        tvActStatus = findViewById(R.id.tvActStatus)
+        ivActQr = findViewById(R.id.ivActQr)
+        btnActRetry = findViewById(R.id.btnActRetry)
+        btnActServer = findViewById(R.id.btnActServer)
+        btnActRetry.setOnClickListener { checkLicenseWithServer(isManual = true) }
+        btnActServer.setOnClickListener { showLicenseServerDialog() }
         bootSplashOverlay = findViewById(R.id.bootSplashOverlay)
         pbBootSplash = findViewById(R.id.pbBootSplash)
         tvBootSplashStatus = findViewById(R.id.tvBootSplashStatus)
@@ -470,11 +494,136 @@ class MainActivity : AppCompatActivity() {
         val prefsStartup = getPosterPrefs()
         freshYoutubeQueryIndex = (prefsStartup.getInt("fresh_yt_seed", -1) + 1).coerceAtLeast(0)
         prefsStartup.edit().putInt("fresh_yt_seed", freshYoutubeQueryIndex % 6).apply()
+        initActivationGate()
         startTimedBootSplash()
         triggerYoutubeSearch("", immediate = true)
         triggerSoundCloudSearch("", immediate = true)
         checkForAppUpdateSilently()
         startRemoteControlServer()
+    }
+
+    private fun getLicenseServerUrl(): String {
+        return getPosterPrefs().getString("license_server_url", defaultLicenseServerUrl)
+            .orEmpty()
+            .trim()
+            .trimEnd('/')
+            .ifBlank { defaultLicenseServerUrl }
+    }
+
+    private fun initActivationGate() {
+        val prefs = getPosterPrefs()
+        val cachedAllowed = prefs.getBoolean("license_approved_cached", false)
+        val cachedExpiry = prefs.getLong("license_expires_at", 0L)
+        val cachedCode = prefs.getString("license_code_cached", "").orEmpty()
+        isLicenseApproved = cachedAllowed && (cachedExpiry <= 0L || cachedExpiry > System.currentTimeMillis())
+        if (cachedCode.isNotBlank()) {
+            tvActCode.text = if (cachedCode.length == 6) "${cachedCode.substring(0, 3)}  ${cachedCode.substring(3)}" else cachedCode
+        }
+        activationOverlay.visibility = if (isLicenseApproved) View.GONE else View.VISIBLE
+        mainHandler.removeCallbacks(licensePollRunnable)
+        mainHandler.post(licensePollRunnable)
+    }
+
+    private fun showLicenseServerDialog() {
+        val input = EditText(this).apply {
+            setText(getLicenseServerUrl())
+            hint = "https://... hoặc http://192.168.1.10:3000"
+            isSingleLine = true
+        }
+        val wrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(48, 24, 48, 12)
+            addView(input)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Cấu hình máy chủ cấp quyền KBOX")
+            .setView(wrap)
+            .setPositiveButton("Lưu") { _, _ ->
+                val next = input.text.toString().trim().trimEnd('/')
+                if (next.startsWith("http://") || next.startsWith("https://")) {
+                    getPosterPrefs().edit().putString("license_server_url", next).apply()
+                    checkLicenseWithServer(isManual = true)
+                } else {
+                    Toast.makeText(this, "URL phải bắt đầu bằng http:// hoặc https://", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun checkLicenseWithServer(isManual: Boolean) {
+        val base = getLicenseServerUrl()
+        val deviceId = getOrCreateMacDeviceId()
+        val deviceName = getPosterPrefs().getString("device_name", "KBOX Karaoke TV").orEmpty().ifBlank { "KBOX Karaoke TV" }
+        val cachedCode = getPosterPrefs().getString("license_code_cached", "").orEmpty()
+        val lanIp = runCatching { getLocalLanIp() }.getOrDefault("")
+        uiScope.launch {
+            if (isManual) tvActStatus.text = "Đang kiểm tra với máy chủ..."
+            val respJson = withContext(Dispatchers.IO) {
+                runCatching {
+                    val conn = (URL("$base/api/license/register").openConnection() as HttpURLConnection).apply {
+                        requestMethod = "POST"
+                        connectTimeout = 5000
+                        readTimeout = 7000
+                        doOutput = true
+                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                    }
+                    try {
+                        val payload = JSONObject()
+                            .put("deviceId", deviceId)
+                            .put("deviceName", deviceName)
+                            .put("appVersion", "3.68.9")
+                            .put("platform", "Android TV 7+")
+                            .put("lanIp", lanIp)
+                            .put("code", cachedCode)
+                        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                        if (conn.responseCode !in 200..299) null
+                        else conn.inputStream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrNull()
+            }
+            if (respJson == null) {
+                if (isManual) {
+                    tvActStatus.text = "Chưa kết nối được máy chủ cấp quyền: $base"
+                }
+                return@launch
+            }
+            val code = respJson.optString("code")
+            val displayCode = respJson.optString("displayCode", code)
+            val status = respJson.optString("status", "pending")
+            val allowed = respJson.optBoolean("allowed", false)
+            val expiresAt = if (respJson.isNull("expiresAt")) 0L else respJson.optLong("expiresAt", 0L)
+
+            getPosterPrefs().edit()
+                .putString("license_code_cached", code)
+                .putBoolean("license_approved_cached", allowed)
+                .putLong("license_expires_at", expiresAt)
+                .apply()
+
+            isLicenseApproved = allowed
+            if (code.isNotBlank()) {
+                tvActCode.text = displayCode
+                val qrBmp = QrCodeGenerator.generateBitmap("$base/access?code=$code", 240)
+                if (qrBmp != null) ivActQr.setImageBitmap(qrBmp)
+            }
+            if (allowed) {
+                activationOverlay.visibility = View.GONE
+            } else {
+                activationOverlay.visibility = View.VISIBLE
+                tvActBadge.text = when (status) {
+                    "revoked" -> "ĐÃ THU HỒI QUYỀN TRUY CẬP"
+                    "expired" -> "ĐÃ HẾT HẠN SỬ DỤNG"
+                    else -> "CHỜ CẤP QUYỀN TRUY CẬP"
+                }
+                tvActStatus.text = when (status) {
+                    "revoked" -> "Thiết bị đã bị khóa từ Quản lý cấp quyền."
+                    "expired" -> "Gói sử dụng đã hết hạn. Vui lòng gia hạn."
+                    else -> "Đang chờ cấp quyền từ Quản lý truy cập..."
+                }
+            }
+        }
     }
 
     private fun startTimedBootSplash() {

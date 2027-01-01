@@ -245,6 +245,116 @@
         </LinearLayout>
     </LinearLayout>
 
+    <!-- Remote Access Activation Lock Overlay (must be approved in Access Manager app) -->
+    <FrameLayout
+        android:id="@+id/l43ActivationOverlay"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#F506090F"
+        android:clickable="true"
+        android:focusable="true"
+        android:visibility="gone">
+
+        <LinearLayout
+            android:layout_width="460dp"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:background="#0F141F"
+            android:orientation="vertical"
+            android:padding="20dp">
+
+            <TextView
+                android:id="@+id/l43TvActBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="#332205"
+                android:paddingLeft="8dp"
+                android:paddingTop="3dp"
+                android:paddingRight="8dp"
+                android:paddingBottom="3dp"
+                android:text="CHỜ CẤP QUYỀN TRUY CẬP"
+                android:textColor="#FCD34D"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Kích hoạt KBOX để sử dụng"
+                android:textColor="#FFFFFF"
+                android:textSize="18sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="4dp"
+                android:text="Mở ứng dụng Quản lý cấp quyền truy cập ứng dụng và nhập mã kích hoạt bên dưới để cấp quyền cho Box này."
+                android:textColor="#CBD5E1"
+                android:textSize="12sp" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:background="#06090F"
+                android:gravity="center"
+                android:orientation="vertical"
+                android:padding="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="MÃ KÍCH HOẠT THIẾT BỊ"
+                    android:textColor="#94A3B8"
+                    android:textSize="10sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/l43TvActCode"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="2dp"
+                    android:text="• • •  • • •"
+                    android:textColor="#F59E0B"
+                    android:textSize="28sp"
+                    android:textStyle="bold" />
+            </LinearLayout>
+
+            <TextView
+                android:id="@+id/l43TvActStatus"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:text="Đang tự động kiểm tra quyền truy cập..."
+                android:textColor="#94A3B8"
+                android:textSize="11sp" />
+
+            <LinearLayout
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="10dp"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/l43BtnActRetry"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:text="Kiểm tra lại"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/l43BtnActServer"
+                    android:layout_width="wrap_content"
+                    android:layout_height="36dp"
+                    android:layout_marginLeft="8dp"
+                    android:text="Máy chủ"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </LinearLayout>
+    </FrameLayout>
+
     <!-- Pre-App Boot Loader (Top-left emblem + message, Bottom-left KBOX 3.68.9 + update notice) -->
     <FrameLayout
         android:id="@+id/l43BootOverlay"

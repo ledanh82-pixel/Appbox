@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "KBoxAndroid43"
-include(":launcher-boot", ":app", ":remote-control")
+include(":launcher-boot", ":app", ":remote-control", ":access-manager")

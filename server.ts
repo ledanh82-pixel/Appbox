@@ -1,4 +1,6 @@
 import express from 'express';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -438,10 +440,286 @@ async function fetchSoundCloudSearch(
   return results;
 }
 
+type LicenseStatus = 'pending' | 'approved' | 'revoked' | 'expired';
+
+interface LicenseRecord {
+  deviceId: string;
+  code: string;
+  deviceName: string;
+  appVersion: string;
+  platform: string;
+  lanIp: string;
+  wanIp: string;
+  note: string;
+  status: LicenseStatus;
+  createdAt: number;
+  lastSeenAt: number;
+  approvedAt: number | null;
+  revokedAt: number | null;
+  expiresAt: number | null;
+}
+
+const LICENSE_FILE = path.resolve(__dirname, 'data', 'licenses.json');
+
+function loadLicenses(): LicenseRecord[] {
+  try {
+    if (!fs.existsSync(LICENSE_FILE)) return [];
+    const raw = fs.readFileSync(LICENSE_FILE, 'utf-8');
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLicenses(records: LicenseRecord[]): void {
+  try {
+    const dir = path.dirname(LICENSE_FILE);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${LICENSE_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf-8');
+    fs.renameSync(tmp, LICENSE_FILE);
+  } catch (err) {
+    console.error('Failed to persist licenses:', err);
+  }
+}
+
+function normalizeCode(raw: unknown): string {
+  return String(raw ?? '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .replace(/^KBOX/, '')
+    .slice(0, 12);
+}
+
+function formatDisplayCode(code: string): string {
+  if (/^\d{6}$/.test(code)) return `${code.slice(0, 3)} ${code.slice(3)}`;
+  return code;
+}
+
+function generateUniqueCode(existing: LicenseRecord[]): string {
+  const used = new Set(existing.map((r) => r.code));
+  for (let i = 0; i < 100; i++) {
+    const num = crypto.randomInt(100000, 1000000);
+    const code = String(num);
+    if (!used.has(code)) return code;
+  }
+  return String(Date.now()).slice(-6);
+}
+
+function effectiveStatus(rec: LicenseRecord): LicenseStatus {
+  if (rec.status === 'approved' && rec.expiresAt && rec.expiresAt <= Date.now()) {
+    return 'expired';
+  }
+  return rec.status;
+}
+
+function sanitizeText(raw: unknown, maxLen: number): string {
+  return String(raw ?? '').trim().slice(0, maxLen);
+}
+
+function toPublicLicense(rec: LicenseRecord) {
+  const status = effectiveStatus(rec);
+  return {
+    ...rec,
+    status,
+    allowed: status === 'approved',
+    displayCode: formatDisplayCode(rec.code),
+  };
+}
+
+let licenseStore: LicenseRecord[] = loadLicenses();
+
 async function startServer() {
   const app = express();
   const port = Number(process.env.PORT) || 3000;
   const isProd = process.env.NODE_ENV === 'production';
+
+  app.use('/api/license', (req, res, next) => {
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Kbox-Admin');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    if (req.method === 'OPTIONS') {
+      return res.sendStatus(204);
+    }
+    next();
+  });
+  app.use('/api/license', express.json({ limit: '256kb' }));
+
+  app.post('/api/license/register', async (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const deviceId = sanitizeText(body.deviceId, 80);
+    if (!deviceId) {
+      return res.status(400).json({ error: 'Thiếu mã định danh thiết bị (deviceId).' });
+    }
+    const deviceName = sanitizeText(body.deviceName, 80) || 'KBOX TV Box';
+    const appVersion = sanitizeText(body.appVersion, 32) || '3.68.9';
+    const platform = sanitizeText(body.platform, 40) || 'Android';
+    const lanIp = sanitizeText(body.lanIp, 48) || '';
+    const clientIpHeader = String(req.headers['x-forwarded-for'] ?? req.socket.remoteAddress ?? '')
+      .split(',')[0]
+      .trim()
+      .replace(/^::ffff:/, '');
+    const wanIp = sanitizeText(body.wanIp, 64) || clientIpHeader;
+    const now = Date.now();
+
+    let rec = licenseStore.find((r) => r.deviceId === deviceId);
+    if (!rec) {
+      const requestedCode = normalizeCode(body.code);
+      const code =
+        requestedCode && !licenseStore.some((r) => r.code === requestedCode)
+          ? requestedCode
+          : generateUniqueCode(licenseStore);
+      rec = {
+        deviceId,
+        code,
+        deviceName,
+        appVersion,
+        platform,
+        lanIp,
+        wanIp,
+        note: '',
+        status: 'pending',
+        createdAt: now,
+        lastSeenAt: now,
+        approvedAt: null,
+        revokedAt: null,
+        expiresAt: null,
+      };
+      licenseStore.push(rec);
+    } else {
+      rec.lastSeenAt = now;
+      if (body.deviceName) rec.deviceName = deviceName;
+      if (body.appVersion) rec.appVersion = appVersion;
+      if (body.platform) rec.platform = platform;
+      if (lanIp) rec.lanIp = lanIp;
+      if (wanIp) rec.wanIp = wanIp;
+      rec.status = effectiveStatus(rec);
+    }
+    saveLicenses(licenseStore);
+    res.json(toPublicLicense(rec));
+  });
+
+  app.get('/api/license/check', (req, res) => {
+    const deviceId = sanitizeText(req.query.deviceId, 80);
+    const code = normalizeCode(req.query.code);
+    if (!deviceId && !code) {
+      return res.status(400).json({ error: 'Thiếu deviceId hoặc code.' });
+    }
+    const rec =
+      (deviceId ? licenseStore.find((r) => r.deviceId === deviceId) : undefined) ||
+      (code ? licenseStore.find((r) => r.code === code) : undefined);
+    if (!rec) {
+      return res.json({ found: false, allowed: false, status: 'pending' });
+    }
+    rec.lastSeenAt = Date.now();
+    rec.status = effectiveStatus(rec);
+    saveLicenses(licenseStore);
+    res.json({ found: true, ...toPublicLicense(rec) });
+  });
+
+  app.get('/api/license/devices', (_req, res) => {
+    const rank: Record<LicenseStatus, number> = {
+      pending: 0,
+      approved: 1,
+      expired: 2,
+      revoked: 3,
+    };
+    const list = licenseStore
+      .map(toPublicLicense)
+      .sort((a, b) => {
+        const diff = rank[a.status] - rank[b.status];
+        return diff !== 0 ? diff : b.lastSeenAt - a.lastSeenAt;
+      });
+    res.json({ devices: list, serverTime: Date.now() });
+  });
+
+  app.post('/api/license/grant', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const deviceId = sanitizeText(body.deviceId, 80);
+    const code = normalizeCode(body.code);
+    const rawDuration = Number(body.durationDays ?? 0);
+    const durationDays =
+      Number.isFinite(rawDuration) && rawDuration > 0
+        ? Math.min(3650, Math.floor(rawDuration))
+        : 0;
+    const note = body.note !== undefined ? sanitizeText(body.note, 160) : undefined;
+    const deviceName =
+      body.deviceName !== undefined ? sanitizeText(body.deviceName, 80) : undefined;
+
+    if (!deviceId && !code) {
+      return res.status(400).json({ error: 'Vui lòng nhập mã kích hoạt cần cấp quyền.' });
+    }
+
+    const now = Date.now();
+    let rec =
+      (deviceId ? licenseStore.find((r) => r.deviceId === deviceId) : undefined) ||
+      (code ? licenseStore.find((r) => r.code === code) : undefined);
+
+    if (!rec) {
+      if (!code || code.length < 4) {
+        return res.status(404).json({ error: 'Không tìm thấy thiết bị với mã kích hoạt này.' });
+      }
+      rec = {
+        deviceId: `pre-${code}-${now}`,
+        code,
+        deviceName: deviceName || `KBOX Box (${formatDisplayCode(code)})`,
+        appVersion: '-',
+        platform: 'Pre-approved',
+        lanIp: '',
+        wanIp: '',
+        note: note ?? '',
+        status: 'approved',
+        createdAt: now,
+        lastSeenAt: now,
+        approvedAt: now,
+        revokedAt: null,
+        expiresAt: durationDays > 0 ? now + durationDays * 86400_000 : null,
+      };
+      licenseStore.push(rec);
+    } else {
+      rec.status = 'approved';
+      rec.approvedAt = now;
+      rec.revokedAt = null;
+      rec.expiresAt = durationDays > 0 ? now + durationDays * 86400_000 : null;
+      if (note !== undefined) rec.note = note;
+      if (deviceName) rec.deviceName = deviceName;
+    }
+    saveLicenses(licenseStore);
+    res.json(toPublicLicense(rec));
+  });
+
+  app.post('/api/license/revoke', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const deviceId = sanitizeText(body.deviceId, 80);
+    const code = normalizeCode(body.code);
+    const rec =
+      (deviceId ? licenseStore.find((r) => r.deviceId === deviceId) : undefined) ||
+      (code ? licenseStore.find((r) => r.code === code) : undefined);
+    if (!rec) {
+      return res.status(404).json({ error: 'Không tìm thấy thiết bị.' });
+    }
+    rec.status = 'revoked';
+    rec.revokedAt = Date.now();
+    saveLicenses(licenseStore);
+    res.json(toPublicLicense(rec));
+  });
+
+  app.post('/api/license/delete', (req, res) => {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const deviceId = sanitizeText(body.deviceId, 80);
+    const code = normalizeCode(body.code);
+    const before = licenseStore.length;
+    licenseStore = licenseStore.filter(
+      (r) => !(deviceId && r.deviceId === deviceId) && !(code && r.code === code)
+    );
+    if (licenseStore.length === before) {
+      return res.status(404).json({ error: 'Không tìm thấy thiết bị.' });
+    }
+    saveLicenses(licenseStore);
+    res.json({ ok: true });
+  });
 
   app.get('/api/youtube/search', async (req, res) => {
     const raw = typeof req.query.q === 'string' ? req.query.q.trim() : '';

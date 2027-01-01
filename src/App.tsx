@@ -1,5 +1,6 @@
 import {
   Download,
+  ShieldCheck,
   Smartphone,
   Tv,
 } from 'lucide-react';
@@ -837,6 +838,14 @@ export default function App() {
         </nav>
 
         <div className="flex items-center gap-2 shrink-0">
+          <a
+            href="/access"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 px-3 py-2 text-xs font-semibold text-emerald-200 ring-1 ring-emerald-400/35 hover:bg-emerald-500/25 transition whitespace-nowrap shrink-0"
+            title="Mở ứng dụng Quản lý cấp quyền truy cập ứng dụng"
+          >
+            <ShieldCheck size={14} />
+            <span className="hidden sm:inline">Cấp quyền</span>
+          </a>
           <a
             href="/remote"
             className="inline-flex items-center gap-1.5 rounded-lg bg-white/10 px-3 py-2 text-xs font-semibold text-white ring-1 ring-white/15 hover:bg-white/15 transition whitespace-nowrap shrink-0"

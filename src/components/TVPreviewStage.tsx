@@ -45,6 +45,7 @@ import type {
 } from '../types';
 import { SquareAppIcon } from './AppIconPreview';
 import { CleanSoundCloudStage } from './CleanSoundCloudStage';
+import { KboxActivationGate } from './KboxActivationGate';
 import { ScoreStageOverlay } from './ScoreStageOverlay';
 import {
   IN_APP_SETTINGS_KEY,
@@ -3144,6 +3145,11 @@ export function TVPreviewStage({
               </div>
             </div>
           )}
+          {/* Remote Access Activation Gate (requires approval in Access Manager app before entering KBOX) */}
+          <KboxActivationGate
+            active={!compact && screenMode !== 'boot'}
+            accentColor={settings.accentColor}
+          />
           {/* Frame-level vertical Volume OSD on the right edge (visible in home, player, and when triggered by KBOX Remote Control) */}
           {showVolumeOsd && screenMode !== 'boot' && (
             <div className="pointer-events-none absolute right-3 top-1/2 z-[60] -translate-y-1/2">

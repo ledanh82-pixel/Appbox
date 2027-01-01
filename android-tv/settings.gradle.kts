@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "KBoxKaraokeTV"
-include(":app", ":launcher-boot", ":remote-control")
+include(":app", ":launcher-boot", ":remote-control", ":access-manager")
