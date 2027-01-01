@@ -226,6 +226,8 @@ class MainActivity : AppCompatActivity() {
     )
 
     private val youtubeResults = defaultYoutubeSongs.toMutableList()
+    private val karaokeLiveResults = mutableListOf<KaraokeSong>()
+    private val resolvedKaraokeCache = mutableMapOf<String, KaraokeSong>()
     private val queueSongs = mutableListOf<KaraokeSong>()
     private var isSearchingYoutube = false
     private var lastYoutubeQuery = ""
@@ -1267,7 +1269,7 @@ class MainActivity : AppCompatActivity() {
                     when (activeTab) {
                         ActiveTab.YOUTUBE -> triggerYoutubeSearch(q, immediate = true)
                         ActiveTab.SOUNDCLOUD -> triggerSoundCloudSearch(q, immediate = true)
-                        ActiveTab.KARAOKE -> renderCatalog()
+                        ActiveTab.KARAOKE -> triggerKaraokeSearch(q)
                         ActiveTab.EFFECTS -> Unit
                     }
                 }
@@ -1328,7 +1330,7 @@ class MainActivity : AppCompatActivity() {
             serverSongs + youtubeResults + soundCloudLiveResults + soundCloudSongs
         } else {
             when (activeTab) {
-                ActiveTab.KARAOKE -> serverSongs
+                ActiveTab.KARAOKE -> karaokeLiveResults + serverSongs
                 ActiveTab.YOUTUBE -> youtubeResults + defaultYoutubeSongs
                 ActiveTab.SOUNDCLOUD -> soundCloudLiveResults + soundCloudSongs
                 ActiveTab.EFFECTS -> emptyList()
@@ -1393,7 +1395,7 @@ class MainActivity : AppCompatActivity() {
                 when (activeTab) {
                     ActiveTab.YOUTUBE -> triggerYoutubeSearch(item.query, immediate = true)
                     ActiveTab.SOUNDCLOUD -> triggerSoundCloudSearch(item.query, immediate = true)
-                    ActiveTab.KARAOKE -> renderCatalog()
+                    ActiveTab.KARAOKE -> triggerKaraokeSearch(item.query)
                     ActiveTab.EFFECTS -> Unit
                 }
             }
@@ -2677,6 +2679,45 @@ class MainActivity : AppCompatActivity() {
                     playYoutubeEmbedded(song)
                 }
             }
+        } else if (song.sourceType == SourceType.SERVER) {
+            // Auto-resolve KARAOKE tab items that have no direct local file URL
+            val cached = resolvedKaraokeCache[song.id]
+            if (cached != null && (cached.mediaUrl.startsWith("http") || cached.youtubeId.isNotBlank())) {
+                playResolvedKaraoke(song, cached)
+                return
+            }
+            scCoverContainer.visibility = View.GONE
+            idlePosterContainer.visibility = View.VISIBLE
+            updateIdlePosterImage()
+            playerView.visibility = View.GONE
+            tvPlayerMessage.visibility = View.VISIBLE
+            tvPlayerMessage.text = "Đang tải bản karaoke: ${song.title}..."
+            uiScope.launch {
+                val query = "karaoke ${song.title} ${song.artist}".trim()
+                val match = resolver.searchYoutube(query, sortNew = false).firstOrNull {
+                    it.youtubeId.isNotBlank() || it.mediaUrl.startsWith("http")
+                }
+                if (currentSong?.id != song.id) return@launch
+                if (match != null) {
+                    val resolved = song.copy(
+                        youtubeId = match.youtubeId,
+                        mediaUrl = match.mediaUrl,
+                        thumbnailUrl = match.thumbnailUrl.ifBlank { song.thumbnailUrl },
+                        durationSec = if (match.durationSec > 0) match.durationSec else song.durationSec
+                    )
+                    resolvedKaraokeCache[song.id] = resolved
+                    tvPlayerMessage.visibility = View.GONE
+                    playResolvedKaraoke(song, resolved)
+                } else {
+                    setPlayPauseUi(false)
+                    tvPlayerMessage.text = "Không tải được bản karaoke. Kiểm tra mạng trên TV Box."
+                    Toast.makeText(
+                        this@MainActivity,
+                        "Không tìm được bản karaoke trực tuyến cho \"${song.title}\". Vui lòng kiểm tra mạng.",
+                        Toast.LENGTH_SHORT
+                    ).show()
+                }
+            }
         } else {
             stopYoutubeEmbedded()
             scCoverContainer.visibility = View.GONE
@@ -2689,6 +2730,49 @@ class MainActivity : AppCompatActivity() {
                 "Bài này chưa có đường dẫn file phát trực tiếp.",
                 Toast.LENGTH_SHORT
             ).show()
+        }
+    }
+
+    private fun playResolvedKaraoke(displaySong: KaraokeSong, resolved: KaraokeSong) {
+        if (resolved.mediaUrl.startsWith("http")) {
+            stopYoutubeEmbedded()
+            idlePosterContainer.visibility = View.GONE
+            playerView.visibility = View.VISIBLE
+            playerManager.playStream(resolved.mediaUrl)
+        } else if (resolved.youtubeId.isNotBlank()) {
+            uiScope.launch {
+                val directUrl = resolver.resolveYoutubeStreamUrl(resolved.youtubeId)
+                if (currentSong?.id != displaySong.id) return@launch
+                if (directUrl != null) {
+                    stopYoutubeEmbedded()
+                    idlePosterContainer.visibility = View.GONE
+                    playerView.visibility = View.VISIBLE
+                    playerManager.playStream(directUrl)
+                } else {
+                    playYoutubeEmbedded(resolved)
+                }
+            }
+        }
+    }
+
+    private fun triggerKaraokeSearch(rawQuery: String) {
+        val cleaned = rawQuery.replace(Regex("(?i)\\bkaraoke\\b"), "").trim()
+        renderCatalog()
+        if (cleaned.length < 2) return
+        uiScope.launch {
+            val found = resolver.searchYoutube("karaoke $cleaned", sortNew = false)
+            if (found.isNotEmpty()) {
+                karaokeLiveResults.clear()
+                karaokeLiveResults.addAll(
+                    found.map {
+                        it.copy(
+                            id = "srv-yt-${it.youtubeId}",
+                            sourceType = SourceType.SERVER
+                        )
+                    }
+                )
+                if (activeTab == ActiveTab.KARAOKE) renderCatalog()
+            }
         }
     }
 
@@ -2910,7 +2994,11 @@ class MainActivity : AppCompatActivity() {
             )
         } else {
             when (activeTab) {
-                ActiveTab.KARAOKE -> SmartSearchHelper.filterAndRank(serverSongs, rawSearch, searchLang)
+                ActiveTab.KARAOKE -> SmartSearchHelper.filterAndRank(
+                    (karaokeLiveResults + serverSongs).distinctBy { it.title.lowercase() },
+                    rawSearch,
+                    searchLang
+                )
                 ActiveTab.SOUNDCLOUD -> {
                     val userAdded = soundCloudSongs.filter { it.mediaUrl.isNotBlank() }
                     val source = if (soundCloudLiveResults.isNotEmpty()) {

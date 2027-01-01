@@ -649,7 +649,7 @@ export function KboxRemoteApp() {
             onClick={() =>
               setMobilePanel((p) => (p === 'songs' ? 'queue' : 'songs'))
             }
-            className={`inline-flex lg:hidden shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold ring-1 transition ${
+            className={`inline-flex md:hidden shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold ring-1 transition ${
               mobilePanel === 'queue'
                 ? 'bg-amber-500/25 text-amber-200 ring-amber-400/50'
                 : 'bg-white/8 text-slate-200 ring-white/15'
@@ -661,16 +661,318 @@ export function KboxRemoteApp() {
         </div>
       </div>
 
-      {/* Main Content: Song Grid + Queue Panel (2 columns on tablet/desktop) */}
-      <main className="grid min-h-0 flex-1 grid-cols-1 lg:grid-cols-[1fr_320px] gap-0 overflow-hidden">
-        {/* Catalog / Effects Panel */}
+      {/* Main 16:9 In-App Layout adapted for Phone & Tablet:
+          - Left column: 16:9 Thumbnail-Only Preview (NO video!) + Transport Controls + Queue
+          - Right column: Song / Effects Catalog (exact In-App split) */}
+      <main className="flex min-h-0 flex-1 flex-col md:grid md:grid-cols-[1.08fr_0.92fr] lg:grid-cols-[1.12fr_0.88fr] gap-0 overflow-hidden">
+        {/* LEFT COLUMN (mirrors In-App left video + controls + queue column) */}
         <section
-          className={`min-h-0 overflow-y-auto p-3 ${
-            mobilePanel === 'queue' ? 'hidden lg:block' : 'block'
+          className={`flex-col border-b md:border-b-0 md:border-r border-white/10 bg-[#0A0E14] p-2.5 gap-2.5 flex md:min-h-0 md:overflow-y-auto ${
+            mobilePanel === 'queue' ? 'min-h-0 flex-1 overflow-y-auto' : 'shrink-0'
+          }`}
+        >
+          {/* Exact 16:9 Thumbnail-Only Preview Stage (never plays video on Remote) */}
+          <div className="shrink-0 rounded-2xl bg-[#040608] p-1.5 ring-1 ring-white/12 shadow-2xl">
+            <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#10141C]">
+              {(() => {
+                const thumbUrl = getSongThumbUrl(sharedState.currentSong);
+                const cur = sharedState.currentSong;
+                return (
+                  <>
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={cur?.title || 'Ảnh thu nhỏ bài hát'}
+                        referrerPolicy="no-referrer"
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-[#121826] to-[#080B10] text-slate-400">
+                        <Music2 size={32} className="text-slate-500" />
+                        <span className="text-xs font-semibold">
+                          {cur ? 'Không có ảnh thu nhỏ' : 'TV đang chờ bài hát'}
+                        </span>
+                      </div>
+                    )}
+                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/10 to-black/35" />
+
+                    {/* Top-left KBOX + Source badge (mirrors In-App TV frame) */}
+                    <div className="pointer-events-none absolute left-2 top-2 right-2 flex items-center justify-between gap-1.5">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-extrabold tracking-wider text-amber-300 ring-1 ring-white/15">
+                          KBOX
+                        </span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white shadow ${
+                            cur?.sourceType === 'YOUTUBE'
+                              ? 'bg-red-600/90'
+                              : cur?.sourceType === 'SOUNDCLOUD'
+                              ? 'bg-orange-500/90'
+                              : cur
+                              ? 'bg-emerald-600/90'
+                              : 'bg-white/15'
+                          }`}
+                        >
+                          {cur ? cur.sourceType : 'CHỜ PHÁT'}
+                        </span>
+                      </div>
+                      <span className="rounded-md bg-black/75 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 ring-1 ring-white/15">
+                        Chỉ hiển thị ảnh
+                      </span>
+                    </div>
+
+                    {/* Paused indicator */}
+                    {cur && !sharedState.isPlaying && (
+                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                        <div className="inline-flex items-center gap-1.5 rounded-xl bg-black/80 px-3 py-1.5 text-xs font-extrabold text-amber-300 ring-1 ring-amber-400/40 shadow-xl">
+                          <Pause size={14} />
+                          <span>TẠM DỪNG</span>
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Bottom song info strip */}
+                    <div className="pointer-events-none absolute bottom-2 left-2.5 right-2.5 flex items-end justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="truncate text-xs sm:text-sm font-bold text-white drop-shadow">
+                          {cur ? cur.title : 'Chưa phát bài nào trên TV'}
+                        </div>
+                        <div className="truncate text-[10px] text-slate-300 drop-shadow">
+                          {cur
+                            ? `${cur.singer || cur.sourceType} · Đang phát video trên TV`
+                            : 'Chọn bài bên phải để phát lên TV'}
+                        </div>
+                      </div>
+                      <span className="shrink-0 rounded-md bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                        {sharedState.volume}%
+                      </span>
+                    </div>
+                  </>
+                );
+              })()}
+            </div>
+          </div>
+
+          {/* Exact In-App Transport Controls Bar (directly under the 16:9 Thumbnail frame) */}
+          <div className="shrink-0 space-y-2 rounded-2xl bg-[#0D1219] p-2 ring-1 ring-white/10">
+            <div className="grid grid-cols-6 gap-1.5">
+              <button
+                type="button"
+                data-ui-el="btnPlay"
+                onClick={() => void dispatchCommand({ type: 'TOGGLE_PLAY' })}
+                style={{ backgroundColor: accentColor }}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-white font-bold shadow hover:brightness-110 transition"
+              >
+                {sharedState.isPlaying ? <Pause size={15} /> : <Play size={15} />}
+                <span className="text-[9px] leading-none">
+                  {sharedState.isPlaying ? 'Tạm' : 'Phát'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-ui-el="btnNext"
+                onClick={() => void dispatchCommand({ type: 'NEXT' }, 'Đã qua bài')}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-white/10 py-2 text-white font-semibold hover:bg-white/15 transition"
+              >
+                <SkipForward size={15} />
+                <span className="text-[9px] leading-none">Qua bài</span>
+              </button>
+
+              <button
+                type="button"
+                data-ui-el="btnReplay"
+                onClick={() =>
+                  void dispatchCommand({ type: 'REPLAY' }, 'Đang hát lại từ đầu')
+                }
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-white/10 py-2 text-white font-semibold hover:bg-white/15 transition"
+              >
+                <RotateCcw size={15} />
+                <span className="text-[9px] leading-none">Hát lại</span>
+              </button>
+
+              <button
+                type="button"
+                data-ui-el="btnVocal"
+                onClick={() => void dispatchCommand({ type: 'TOGGLE_VOCAL' })}
+                className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 font-semibold transition ${
+                  sharedState.vocalOn
+                    ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/50'
+                    : 'bg-white/10 text-white hover:bg-white/15'
+                }`}
+              >
+                <Mic size={15} />
+                <span className="text-[9px] leading-none">
+                  {sharedState.vocalOn ? 'Có lời' : 'Tách lời'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-ui-el="btnVolDown"
+                onClick={() => void dispatchCommand({ type: 'VOLUME_DOWN' })}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-white/10 py-2 text-white font-semibold hover:bg-white/15 transition"
+              >
+                <Volume1 size={15} />
+                <span className="text-[9px] leading-none">Âm -</span>
+              </button>
+
+              <button
+                type="button"
+                data-ui-el="btnVolUp"
+                onClick={() => void dispatchCommand({ type: 'VOLUME_UP' })}
+                className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-white/10 py-2 text-white font-semibold hover:bg-white/15 transition"
+              >
+                <Volume2 size={15} />
+                <span className="text-[9px] leading-none">Âm +</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 px-1">
+              <Volume1 size={13} className="shrink-0 text-slate-400" />
+              <input
+                type="range"
+                min={0}
+                max={100}
+                value={sharedState.volume}
+                onChange={(e) =>
+                  void dispatchCommand({
+                    type: 'VOLUME_SET',
+                    volume: Number(e.target.value),
+                  })
+                }
+                aria-label="Âm lượng TV"
+                className="h-1.5 flex-1 cursor-pointer"
+                style={{ accentColor }}
+              />
+              <span className="w-8 text-right font-mono text-[10px] font-bold text-amber-300 tabular-nums">
+                {sharedState.volume}%
+              </span>
+              {sharedState.currentSong && (
+                <button
+                  type="button"
+                  data-theme-ignore="true"
+                  onClick={() =>
+                    void dispatchCommand(
+                      { type: 'STOP' },
+                      'Đã dừng phát trên TV'
+                    )
+                  }
+                  className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-2 py-1 text-[10px] font-bold text-rose-200 ring-1 ring-rose-500/35 hover:bg-rose-500/30 transition shrink-0"
+                >
+                  <Square size={9} />
+                  <span>Dừng</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Queue Panel directly beneath preview + controls (hidden on narrow mobile when viewing songs tab) */}
+          <div
+            className={`min-h-[140px] flex-1 flex-col overflow-hidden rounded-2xl bg-[#0D1219] ring-1 ring-white/10 ${
+              mobilePanel === 'queue' ? 'flex' : 'hidden md:flex'
+            }`}
+          >
+            <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-3 py-2">
+              <div className="flex items-center gap-1.5">
+                <ListMusic size={14} style={{ color: accentColor }} />
+                <span className="font-display text-xs font-bold text-white">
+                  Bài phát tiếp theo ({sharedState.queue.length})
+                </span>
+              </div>
+              {sharedState.queue.length > 0 && (
+                <button
+                  type="button"
+                  data-theme-ignore="true"
+                  onClick={() =>
+                    void dispatchCommand(
+                      { type: 'QUEUE_CLEAR' },
+                      'Đã xóa toàn bộ hàng đợi'
+                    )
+                  }
+                  className="rounded-md bg-white/5 px-2 py-0.5 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/20"
+                >
+                  Xóa hết
+                </button>
+              )}
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-y-auto p-2 space-y-1.5">
+              {sharedState.queue.length === 0 ? (
+                <div className="flex flex-col items-center justify-center gap-1.5 py-6 text-center text-[11px] text-slate-500">
+                  <ListMusic size={22} className="text-slate-700" />
+                  <span>Hàng đợi trống. Chọn bài để gửi lên TV.</span>
+                </div>
+              ) : (
+                sharedState.queue.map((song, idx) => (
+                  <div
+                    key={`${song.id}-${idx}`}
+                    data-ui-el="queueItem"
+                    className="flex items-center gap-2 rounded-xl bg-[#121720] p-2 ring-1 ring-white/10"
+                  >
+                    <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/8 text-[10px] font-bold text-amber-300">
+                      {idx + 1}
+                    </span>
+                    <div className="min-w-0 flex-1">
+                      <div className="truncate text-xs font-bold text-white">
+                        {song.title}
+                      </div>
+                      <div className="truncate text-[10px] text-slate-400">
+                        {song.singer}
+                      </div>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1">
+                      {idx > 0 && (
+                        <button
+                          type="button"
+                          data-theme-ignore="true"
+                          title="Ưu tiên lên đầu"
+                          onClick={() =>
+                            void dispatchCommand(
+                              {
+                                type: 'QUEUE_PRIORITIZE',
+                                songId: song.id,
+                                queueIndex: idx,
+                              },
+                              `Đã ưu tiên "${song.title}"`
+                            )
+                          }
+                          className="rounded-lg bg-amber-500/20 p-1.5 text-amber-300 hover:bg-amber-500/35"
+                        >
+                          <ArrowUp size={12} />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        data-theme-ignore="true"
+                        title="Xóa khỏi hàng đợi"
+                        onClick={() =>
+                          void dispatchCommand({
+                            type: 'QUEUE_REMOVE',
+                            songId: song.id,
+                            queueIndex: idx,
+                          })
+                        }
+                        className="rounded-lg bg-white/5 p-1.5 text-slate-400 hover:bg-rose-500/25 hover:text-rose-200"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </section>
+
+        {/* RIGHT COLUMN: Song / Effects Catalog (mirrors In-App right column) */}
+        <section
+          className={`min-h-0 flex-1 overflow-y-auto bg-[#080B10] p-2.5 ${
+            mobilePanel === 'queue' ? 'hidden md:block' : 'block'
           }`}
         >
           {activeTab === 'EFFECTS' ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+            <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
               {effectsList.map((fx) => {
                 const active = sharedState.activeEffectId === fx.id;
                 return (
@@ -742,7 +1044,7 @@ export function KboxRemoteApp() {
                   </p>
                 </div>
               ) : (
-                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2.5">
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-2.5">
                   {displayedSongs.map((song) => (
                     <SongCardThumb
                       key={song.id}
@@ -771,284 +1073,7 @@ export function KboxRemoteApp() {
             </>
           )}
         </section>
-
-        {/* Right Column: In-App Thumbnail-Only Preview Stage (NO video) + Queue Panel */}
-        <aside
-          className={`min-h-0 flex-col border-l border-white/10 bg-[#0B0F15] ${
-            mobilePanel === 'queue' ? 'flex' : 'hidden lg:flex'
-          }`}
-        >
-          {/* 16:9 Thumbnail-Only Song Preview (never plays video on Remote) */}
-          <div className="shrink-0 border-b border-white/10 bg-[#080B10] p-2.5">
-            <div className="relative aspect-video w-full overflow-hidden rounded-xl bg-[#10141C] ring-1 ring-white/12 shadow-lg">
-              {(() => {
-                const thumbUrl = getSongThumbUrl(sharedState.currentSong);
-                const cur = sharedState.currentSong;
-                return (
-                  <>
-                    {thumbUrl ? (
-                      <img
-                        src={thumbUrl}
-                        alt={cur?.title || 'Ảnh thu nhỏ bài hát'}
-                        referrerPolicy="no-referrer"
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 bg-gradient-to-br from-[#121826] to-[#080B10] text-slate-400">
-                        <Music2 size={28} className="text-slate-500" />
-                        <span className="text-[11px] font-semibold">
-                          {cur ? 'Không có ảnh thu nhỏ' : 'TV đang chờ bài hát'}
-                        </span>
-                      </div>
-                    )}
-                    <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/85 via-black/15 to-black/35" />
-
-                    {/* Top badges */}
-                    <div className="pointer-events-none absolute left-2 top-2 right-2 flex items-center justify-between gap-1.5">
-                      <span
-                        className={`rounded-md px-2 py-0.5 text-[9px] font-extrabold uppercase tracking-wide text-white shadow ${
-                          cur?.sourceType === 'YOUTUBE'
-                            ? 'bg-red-600/90'
-                            : cur?.sourceType === 'SOUNDCLOUD'
-                            ? 'bg-orange-500/90'
-                            : cur
-                            ? 'bg-emerald-600/90'
-                            : 'bg-white/15'
-                        }`}
-                      >
-                        {cur ? cur.sourceType : 'CHỜ PHÁT'}
-                      </span>
-                      <span className="rounded-md bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-amber-200 ring-1 ring-white/15">
-                        Chỉ hiển thị ảnh
-                      </span>
-                    </div>
-
-                    {/* Paused indicator */}
-                    {cur && !sharedState.isPlaying && (
-                      <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
-                        <div className="inline-flex items-center gap-1 rounded-lg bg-black/80 px-2.5 py-1 text-[11px] font-extrabold text-amber-300 ring-1 ring-amber-400/40">
-                          <Pause size={12} />
-                          <span>TẠM DỪNG</span>
-                        </div>
-                      </div>
-                    )}
-
-                    {/* Bottom song info */}
-                    <div className="pointer-events-none absolute bottom-2 left-2.5 right-2.5">
-                      <div className="truncate text-xs font-bold text-white drop-shadow">
-                        {cur ? cur.title : 'Chưa phát bài nào trên TV'}
-                      </div>
-                      <div className="truncate text-[10px] text-slate-300 drop-shadow">
-                        {cur
-                          ? `${cur.singer || cur.sourceType} · Video đang phát trên TV`
-                          : 'Chọn bài bên cạnh để phát lên TV'}
-                      </div>
-                    </div>
-                  </>
-                );
-              })()}
-            </div>
-          </div>
-
-          <div className="flex shrink-0 items-center justify-between border-b border-white/10 px-3 py-2.5">
-            <div className="flex items-center gap-1.5">
-              <ListMusic size={15} style={{ color: accentColor }} />
-              <span className="font-display text-xs font-bold text-white">
-                Bài phát tiếp theo ({sharedState.queue.length})
-              </span>
-            </div>
-            {sharedState.queue.length > 0 && (
-              <button
-                type="button"
-                data-theme-ignore="true"
-                onClick={() =>
-                  void dispatchCommand(
-                    { type: 'QUEUE_CLEAR' },
-                    'Đã xóa toàn bộ hàng đợi'
-                  )
-                }
-                className="rounded-md bg-white/5 px-2 py-1 text-[10px] font-semibold text-rose-300 hover:bg-rose-500/20"
-              >
-                Xóa hết
-              </button>
-            )}
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-y-auto p-2 space-y-1.5">
-            {sharedState.queue.length === 0 ? (
-              <div className="flex flex-col items-center justify-center gap-2 py-12 text-center text-xs text-slate-500">
-                <ListMusic size={28} className="text-slate-700" />
-                <span>Hàng đợi trống. Chọn bài để gửi lên TV.</span>
-              </div>
-            ) : (
-              sharedState.queue.map((song, idx) => (
-                <div
-                  key={`${song.id}-${idx}`}
-                  data-ui-el="queueItem"
-                  className="flex items-center gap-2 rounded-xl bg-[#121720] p-2 ring-1 ring-white/10"
-                >
-                  <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-lg bg-white/8 text-[10px] font-bold text-amber-300">
-                    {idx + 1}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate text-xs font-bold text-white">
-                      {song.title}
-                    </div>
-                    <div className="truncate text-[10px] text-slate-400">
-                      {song.singer}
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 items-center gap-1">
-                    {idx > 0 && (
-                      <button
-                        type="button"
-                        data-theme-ignore="true"
-                        title="Ưu tiên lên đầu"
-                        onClick={() =>
-                          void dispatchCommand(
-                            { type: 'QUEUE_PRIORITIZE', songId: song.id, queueIndex: idx },
-                            `Đã ưu tiên "${song.title}"`
-                          )
-                        }
-                        className="rounded-lg bg-amber-500/20 p-1.5 text-amber-300 hover:bg-amber-500/35"
-                      >
-                        <ArrowUp size={12} />
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      data-theme-ignore="true"
-                      title="Xóa khỏi hàng đợi"
-                      onClick={() =>
-                        void dispatchCommand({
-                          type: 'QUEUE_REMOVE',
-                          songId: song.id,
-                          queueIndex: idx,
-                        })
-                      }
-                      className="rounded-lg bg-white/5 p-1.5 text-slate-400 hover:bg-rose-500/25 hover:text-rose-200"
-                    >
-                      <Trash2 size={12} />
-                    </button>
-                  </div>
-                </div>
-              ))
-            )}
-          </div>
-        </aside>
       </main>
-
-      {/* Bottom Now Playing + Transport Bar */}
-      <footer className="shrink-0 border-t border-white/10 bg-[#0C1016] px-3 py-2.5 shadow-[0_-8px_24px_rgba(0,0,0,0.45)]">
-        <div className="mx-auto flex max-w-5xl flex-col gap-2">
-          {/* Now Playing Mini Strip */}
-          <div className="flex items-center justify-between gap-2 text-xs">
-            <div className="min-w-0 flex-1">
-              {sharedState.currentSong ? (
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`h-2 w-2 shrink-0 rounded-full ${
-                      sharedState.isPlaying ? 'bg-emerald-400 animate-pulse' : 'bg-amber-400'
-                    }`}
-                  />
-                  <span className="truncate font-bold text-white">
-                    {sharedState.currentSong.title}
-                  </span>
-                  <span className="hidden sm:inline truncate text-[11px] text-slate-400">
-                    — {sharedState.currentSong.singer}
-                  </span>
-                </div>
-              ) : (
-                <span className="text-slate-400">
-                  TV đang chờ · Chưa phát bài nào
-                </span>
-              )}
-            </div>
-            <div className="shrink-0 font-mono text-[11px] font-bold text-amber-300 tabular-nums">
-              Âm lượng {sharedState.volume}%
-            </div>
-          </div>
-
-          {/* 6+ Touch-Friendly Transport Controls */}
-          <div className="grid grid-cols-6 gap-1.5">
-            <button
-              type="button"
-              data-ui-el="btnPlay"
-              onClick={() => void dispatchCommand({ type: 'TOGGLE_PLAY' })}
-              style={{ backgroundColor: accentColor }}
-              className="flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 text-white font-bold shadow hover:brightness-110 transition"
-            >
-              {sharedState.isPlaying ? <Pause size={16} /> : <Play size={16} />}
-              <span className="text-[9px]">{sharedState.isPlaying ? 'Tạm dừng' : 'Phát'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-ui-el="btnNext"
-              onClick={() => void dispatchCommand({ type: 'NEXT' }, 'Đã qua bài')}
-              className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-white/10 py-2 text-white font-semibold hover:bg-white/15 transition"
-            >
-              <SkipForward size={16} />
-              <span className="text-[9px]">Qua bài</span>
-            </button>
-
-            <button
-              type="button"
-              data-ui-el="btnReplay"
-              onClick={() => void dispatchCommand({ type: 'REPLAY' }, 'Đang hát lại từ đầu')}
-              className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-white/10 py-2 text-white font-semibold hover:bg-white/15 transition"
-            >
-              <RotateCcw size={16} />
-              <span className="text-[9px]">Hát lại</span>
-            </button>
-
-            <button
-              type="button"
-              data-ui-el="btnVocal"
-              onClick={() => void dispatchCommand({ type: 'TOGGLE_VOCAL' })}
-              className={`flex flex-col items-center justify-center gap-0.5 rounded-xl py-2 font-semibold transition ${
-                sharedState.vocalOn
-                  ? 'bg-emerald-500/25 text-emerald-200 ring-1 ring-emerald-400/50'
-                  : 'bg-white/10 text-white hover:bg-white/15'
-              }`}
-            >
-              <Mic size={16} />
-              <span className="text-[9px]">{sharedState.vocalOn ? 'Có lời' : 'Tách lời'}</span>
-            </button>
-
-            <button
-              type="button"
-              data-ui-el="btnVolDown"
-              onClick={() => void dispatchCommand({ type: 'VOLUME_DOWN' })}
-              className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-white/10 py-2 text-white font-semibold hover:bg-white/15 transition"
-            >
-              <Volume1 size={16} />
-              <span className="text-[9px]">Âm -</span>
-            </button>
-
-            <button
-              type="button"
-              data-ui-el="btnVolUp"
-              onClick={() => void dispatchCommand({ type: 'VOLUME_UP' })}
-              className="flex flex-col items-center justify-center gap-0.5 rounded-xl bg-white/10 py-2 text-white font-semibold hover:bg-white/15 transition"
-            >
-              <Volume2 size={16} />
-              <span className="text-[9px]">Âm +</span>
-            </button>
-          </div>
-          {sharedState.currentSong && (
-            <button
-              type="button"
-              data-theme-ignore="true"
-              onClick={() => void dispatchCommand({ type: 'STOP' }, 'Đã dừng phát trên TV')}
-              className="flex w-full items-center justify-center gap-1.5 rounded-lg bg-rose-500/15 py-1 text-[10px] font-bold text-rose-200 ring-1 ring-rose-500/30 hover:bg-rose-500/25 transition"
-            >
-              <Square size={10} />
-              <span>Dừng phát &amp; về màn hình chờ TV</span>
-            </button>
-          )}
-        </div>
-      </footer>
 
       {/* Toast Notification */}
       {toast && (
