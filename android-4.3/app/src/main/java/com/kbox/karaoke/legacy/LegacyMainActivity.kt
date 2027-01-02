@@ -186,44 +186,196 @@ class LegacyMainActivity : Activity() {
             .show()
     }
 
+    private val fsDocRootLegacy =
+        "projects/gen-lang-client-0888749815/databases/ai-studio-karaokeboxstudio-1061ce96-fc5b-463e-83c4-b85fafd944fe/documents"
+    private val fsBaseUrlLegacy = "https://firestore.googleapis.com/v1/$fsDocRootLegacy"
+    private val fsApiKeyLegacy = "AIzaSyDtJgbR9tnhMc3ynR05O32Aw9xy03jwXgc"
+
+    private fun normalizeDocIdLegacy(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("[^a-zA-Z0-9_-]"), "-")
+            .replace(Regex("-+"), "-")
+            .trim('-')
+            .take(80)
+        return if (cleaned.length >= 4) cleaned else "box-${cleaned.ifEmpty { "device" }}".take(80)
+    }
+
+    private fun formatSixCodeLegacy(code: String): String {
+        return if (code.length == 6 && code.all { it in '0'..'9' }) {
+            "${code.substring(0, 3)} ${code.substring(3)}"
+        } else code
+    }
+
+    private fun readFsStrLegacy(fields: JSONObject, key: String): String {
+        return fields.optJSONObject(key)?.optString("stringValue", "").orEmpty()
+    }
+
+    private fun readFsIntLegacy(fields: JSONObject, key: String): Long {
+        val obj = fields.optJSONObject(key) ?: return 0L
+        val str = obj.optString("integerValue", "")
+        return str.toLongOrNull() ?: obj.optLong("doubleValue", 0L)
+    }
+
+    private fun checkLicenseViaFirestoreLegacy(docId: String, initialCode: String): JSONObject? {
+        val safeCode = initialCode.uppercase(Locale.US).replace(Regex("[^A-Z0-9]"), "").take(12)
+            .let { if (it.length >= 4) it else (100000 + random.nextInt(900000)).toString() }
+        val encodedId = java.net.URLEncoder.encode(docId, "UTF-8")
+        val getConn = java.net.URL("$fsBaseUrlLegacy/licenses/$encodedId?key=$fsApiKeyLegacy")
+            .openConnection() as java.net.HttpURLConnection
+        if (getConn is javax.net.ssl.HttpsURLConnection) {
+            runCatching { getConn.sslSocketFactory = Tls12SocketFactory.build() }
+        }
+        val getCode: Int
+        val getBody: String
+        try {
+            getConn.requestMethod = "GET"
+            getConn.connectTimeout = 6000
+            getConn.readTimeout = 8000
+            getCode = getConn.responseCode
+            val stream = if (getCode in 200..299) getConn.inputStream else getConn.errorStream
+            getBody = if (stream != null) {
+                java.io.BufferedReader(java.io.InputStreamReader(stream, "UTF-8")).use { it.readText() }
+            } else ""
+        } finally {
+            getConn.disconnect()
+        }
+
+        if (getCode == 200 && getBody.isNotBlank()) {
+            val fields = JSONObject(getBody).optJSONObject("fields") ?: return null
+            val code = readFsStrLegacy(fields, "code").ifBlank { safeCode }
+            val rawStatus = readFsStrLegacy(fields, "status").ifBlank { "pending" }
+            val expiresAt = readFsIntLegacy(fields, "expiresAt")
+            val effective = if (rawStatus == "approved" && expiresAt > 0L && expiresAt <= System.currentTimeMillis()) {
+                "expired"
+            } else {
+                rawStatus
+            }
+            return JSONObject()
+                .put("code", code)
+                .put("displayCode", formatSixCodeLegacy(code))
+                .put("status", effective)
+                .put("allowed", effective == "approved")
+                .put("expiresAt", if (expiresAt > 0L) expiresAt else JSONObject.NULL)
+        }
+
+        if (getCode != 404) {
+            return JSONObject().put("_httpError", getCode)
+        }
+
+        val fields = JSONObject()
+            .put("deviceId", JSONObject().put("stringValue", docId))
+            .put("code", JSONObject().put("stringValue", safeCode))
+            .put("deviceName", JSONObject().put("stringValue", "KBOX Android 4.3"))
+            .put("appVersion", JSONObject().put("stringValue", currentVersion.take(32)))
+            .put("platform", JSONObject().put("stringValue", "Android 4.3-5.x"))
+            .put("lanIp", JSONObject().put("stringValue", ""))
+            .put("wanIp", JSONObject().put("stringValue", ""))
+            .put("note", JSONObject().put("stringValue", ""))
+            .put("status", JSONObject().put("stringValue", "pending"))
+            .put("approvedAt", JSONObject().put("integerValue", "0"))
+            .put("revokedAt", JSONObject().put("integerValue", "0"))
+            .put("expiresAt", JSONObject().put("integerValue", "0"))
+
+        val transforms = org.json.JSONArray()
+            .put(JSONObject().put("fieldPath", "createdAt").put("setToServerValue", "REQUEST_TIME"))
+            .put(JSONObject().put("fieldPath", "updatedAt").put("setToServerValue", "REQUEST_TIME"))
+
+        val writeObj = JSONObject()
+            .put("update", JSONObject()
+                .put("name", "$fsDocRootLegacy/licenses/$docId")
+                .put("fields", fields))
+            .put("updateTransforms", transforms)
+            .put("currentDocument", JSONObject().put("exists", false))
+
+        val payload = JSONObject().put("writes", org.json.JSONArray().put(writeObj))
+        val commitConn = java.net.URL("$fsBaseUrlLegacy:commit?key=$fsApiKeyLegacy")
+            .openConnection() as java.net.HttpURLConnection
+        if (commitConn is javax.net.ssl.HttpsURLConnection) {
+            runCatching { commitConn.sslSocketFactory = Tls12SocketFactory.build() }
+        }
+        val commitCode: Int
+        try {
+            commitConn.requestMethod = "POST"
+            commitConn.connectTimeout = 6000
+            commitConn.readTimeout = 8000
+            commitConn.doOutput = true
+            commitConn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+            java.io.OutputStreamWriter(commitConn.outputStream, "UTF-8").use { it.write(payload.toString()) }
+            commitCode = commitConn.responseCode
+        } finally {
+            commitConn.disconnect()
+        }
+
+        if (commitCode !in 200..299) {
+            return JSONObject().put("_httpError", commitCode)
+        }
+
+        return JSONObject()
+            .put("code", safeCode)
+            .put("displayCode", formatSixCodeLegacy(safeCode))
+            .put("status", "pending")
+            .put("allowed", false)
+            .put("expiresAt", JSONObject.NULL)
+    }
+
     private fun checkLicenseLegacy(isManual: Boolean) {
         val base = getLegacyLicenseServer()
         val prefs = getSharedPreferences("kbox_l43_prefs", Context.MODE_PRIVATE)
-        val cachedCode = prefs.getString("license_code_cached", "").orEmpty()
+        var cachedCode = prefs.getString("license_code_cached", "").orEmpty()
+        if (cachedCode.isBlank()) {
+            cachedCode = (100000 + random.nextInt(900000)).toString()
+            prefs.edit().putString("license_code_cached", cachedCode).apply()
+        }
+        tvActCode.text = formatSixCodeLegacy(cachedCode)
         val deviceId = getLegacyDeviceId()
-        if (isManual) tvActStatus.text = "Đang kiểm tra với máy chủ..."
+        val docId = normalizeDocIdLegacy(deviceId)
+        val useCustomServer = base != defaultLicenseServer && !base.contains("ais-pre-")
+        if (isManual) tvActStatus.text = "Đang kiểm tra với cơ sở dữ liệu đám mây..."
         ioPool.execute {
-            val resp = runCatching {
-                val conn = java.net.URL("$base/api/license/register").openConnection() as java.net.HttpURLConnection
-                if (conn is javax.net.ssl.HttpsURLConnection) {
-                    runCatching { conn.sslSocketFactory = Tls12SocketFactory.build() }
-                }
-                try {
-                    conn.requestMethod = "POST"
-                    conn.connectTimeout = 5000
-                    conn.readTimeout = 7000
-                    conn.doOutput = true
-                    conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    val payload = JSONObject()
-                        .put("deviceId", deviceId)
-                        .put("deviceName", "KBOX Android 4.3")
-                        .put("appVersion", currentVersion)
-                        .put("platform", "Android 4.3-5.x")
-                        .put("code", cachedCode)
-                    java.io.OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(payload.toString()) }
-                    if (conn.responseCode !in 200..299) null
-                    else java.io.BufferedReader(java.io.InputStreamReader(conn.inputStream, "UTF-8")).use { JSONObject(it.readText()) }
-                } finally {
-                    conn.disconnect()
-                }
-            }.getOrNull()
+            val resp = if (useCustomServer) {
+                runCatching {
+                    val conn = java.net.URL("$base/api/license/register").openConnection() as java.net.HttpURLConnection
+                    if (conn is javax.net.ssl.HttpsURLConnection) {
+                        runCatching { conn.sslSocketFactory = Tls12SocketFactory.build() }
+                    }
+                    try {
+                        conn.requestMethod = "POST"
+                        conn.connectTimeout = 5000
+                        conn.readTimeout = 7000
+                        conn.doOutput = true
+                        conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        val payload = JSONObject()
+                            .put("deviceId", deviceId)
+                            .put("deviceName", "KBOX Android 4.3")
+                            .put("appVersion", currentVersion)
+                            .put("platform", "Android 4.3-5.x")
+                            .put("code", cachedCode)
+                        java.io.OutputStreamWriter(conn.outputStream, "UTF-8").use { it.write(payload.toString()) }
+                        if (conn.responseCode !in 200..299) null
+                        else java.io.BufferedReader(java.io.InputStreamReader(conn.inputStream, "UTF-8")).use { JSONObject(it.readText()) }
+                    } finally {
+                        conn.disconnect()
+                    }
+                }.getOrNull() ?: runCatching {
+                    checkLicenseViaFirestoreLegacy(docId, cachedCode)
+                }.getOrNull()
+            } else {
+                runCatching {
+                    checkLicenseViaFirestoreLegacy(docId, cachedCode)
+                }.getOrNull()
+            }
             mainHandler.post {
-                if (resp == null) {
-                    if (isManual) tvActStatus.text = "Chưa kết nối được máy chủ: $base"
+                if (resp == null || resp.has("_httpError")) {
+                    val errCode = resp?.optInt("_httpError", 0) ?: 0
+                    tvActStatus.text = if (errCode > 0) {
+                        "Chưa đồng bộ được đám mây (HTTP $errCode)."
+                    } else {
+                        "Chưa kết nối được Internet / Cloud Firestore."
+                    }
                     return@post
                 }
-                val code = resp.optString("code")
-                val displayCode = resp.optString("displayCode", code)
+                val code = resp.optString("code").ifBlank { cachedCode }
+                val displayCode = resp.optString("displayCode", formatSixCodeLegacy(code))
                 val status = resp.optString("status", "pending")
                 val allowed = resp.optBoolean("allowed", false)
                 val expiresAt = if (resp.isNull("expiresAt")) 0L else resp.optLong("expiresAt", 0L)
@@ -245,7 +397,7 @@ class LegacyMainActivity : Activity() {
                     tvActStatus.text = when (status) {
                         "revoked" -> "Thiết bị đã bị khóa từ Quản lý cấp quyền."
                         "expired" -> "Gói sử dụng đã hết hạn."
-                        else -> "Đang chờ cấp quyền từ Quản lý truy cập..."
+                        else -> "Đã đồng bộ đám mây · Đang chờ cấp quyền..."
                     }
                 }
             }

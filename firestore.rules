@@ -1,0 +1,162 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global Safety Net: deny all reads and writes by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 4 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'ledanh82@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    // --- Validation Blueprint: LicenseDevice ---
+    function isValidLicense(data) {
+      return data.deviceId is string &&
+        data.deviceId.size() >= 4 &&
+        data.deviceId.size() <= 80 &&
+        data.deviceId.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.code is string &&
+        data.code.size() >= 4 &&
+        data.code.size() <= 12 &&
+        data.code.matches('^[A-Z0-9]+$') &&
+        data.deviceName is string &&
+        data.deviceName.size() >= 1 &&
+        data.deviceName.size() <= 80 &&
+        data.appVersion is string &&
+        data.appVersion.size() <= 32 &&
+        data.platform is string &&
+        data.platform.size() <= 40 &&
+        data.lanIp is string &&
+        data.lanIp.size() <= 48 &&
+        data.wanIp is string &&
+        data.wanIp.size() <= 64 &&
+        data.note is string &&
+        data.note.size() <= 160 &&
+        data.status in ['pending', 'approved', 'revoked', 'expired'] &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp &&
+        data.approvedAt is int &&
+        data.approvedAt >= 0 &&
+        data.revokedAt is int &&
+        data.revokedAt >= 0 &&
+        data.expiresAt is int &&
+        data.expiresAt >= 0;
+    }
+
+    function hasExactLicenseKeys(data) {
+      return data.keys().hasAll([
+        'deviceId', 'code', 'deviceName', 'appVersion', 'platform',
+        'lanIp', 'wanIp', 'note', 'status', 'createdAt', 'updatedAt',
+        'approvedAt', 'revokedAt', 'expiresAt'
+      ]) && data.keys().hasOnly([
+        'deviceId', 'code', 'deviceName', 'appVersion', 'platform',
+        'lanIp', 'wanIp', 'note', 'status', 'createdAt', 'updatedAt',
+        'approvedAt', 'revokedAt', 'expiresAt'
+      ]);
+    }
+
+    // --- Collection: /licenses/{deviceId} ---
+    match /licenses/{deviceId} {
+      // Single-doc status check allowed by exact deviceId (no list scraping)
+      allow get: if isValidId(deviceId);
+
+      // Only verified admins may list all registered TV Boxes
+      allow list: if isAdmin();
+
+      // Remote TV Box self-registration (strictly pending-only) OR admin pre-approval
+      allow create: if isValidId(deviceId) &&
+        hasExactLicenseKeys(incoming()) &&
+        isValidLicense(incoming()) &&
+        incoming().deviceId == deviceId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time && (
+          isAdmin() || (
+            incoming().status == 'pending' &&
+            incoming().note == '' &&
+            incoming().approvedAt == 0 &&
+            incoming().revokedAt == 0 &&
+            incoming().expiresAt == 0
+          )
+        );
+
+      // Action-based update restricted strictly to verified admins
+      allow update: if isAdmin() &&
+        isValidId(deviceId) &&
+        isValidLicense(incoming()) &&
+        incoming().deviceId == existing().deviceId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action: Grant access
+          (
+            incoming().status == 'approved' &&
+            incoming().revokedAt == 0 &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'approvedAt', 'revokedAt', 'expiresAt', 'note', 'deviceName', 'updatedAt'
+            ])
+          ) ||
+          // Action: Revoke or mark expired
+          (
+            incoming().status in ['revoked', 'expired'] &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'revokedAt', 'updatedAt'
+            ])
+          ) ||
+          // Action: Edit metadata note/name
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'note', 'deviceName', 'updatedAt'
+            ])
+          )
+        );
+
+      // Only verified admins may delete a device record
+      allow delete: if isAdmin() && isValidId(deviceId);
+    }
+
+    // --- Collection: /admins/{uid} (read-only trusted directory) ---
+    match /admins/{uid} {
+      allow get: if isValidId(uid) && isSignedIn() && (isOwner(uid) || isAdmin());
+      allow list: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // --- Health check sentinel document (read-only single doc for testConnection) ---
+    match /test/connection {
+      allow get: if true;
+      allow list, write: if false;
+    }
+  }
+}

@@ -454,34 +454,141 @@ interface LicenseRecord {
   status: LicenseStatus;
   createdAt: number;
   lastSeenAt: number;
-  approvedAt: number | null;
-  revokedAt: number | null;
-  expiresAt: number | null;
+  approvedAt: number;
+  revokedAt: number;
+  expiresAt: number;
 }
 
-const LICENSE_FILE = path.resolve(__dirname, 'data', 'licenses.json');
-
-function loadLicenses(): LicenseRecord[] {
-  try {
-    if (!fs.existsSync(LICENSE_FILE)) return [];
-    const raw = fs.readFileSync(LICENSE_FILE, 'utf-8');
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+interface FirebaseAppletConfig {
+  projectId: string;
+  firestoreDatabaseId: string;
+  apiKey: string;
 }
 
-function saveLicenses(records: LicenseRecord[]): void {
+const FIREBASE_CONFIG_PATH = path.resolve(__dirname, 'firebase-applet-config.json');
+
+function loadFirebaseConfig(): FirebaseAppletConfig | null {
   try {
-    const dir = path.dirname(LICENSE_FILE);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${LICENSE_FILE}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(records, null, 2), 'utf-8');
-    fs.renameSync(tmp, LICENSE_FILE);
+    if (!fs.existsSync(FIREBASE_CONFIG_PATH)) return null;
+    const raw = JSON.parse(fs.readFileSync(FIREBASE_CONFIG_PATH, 'utf-8')) as Partial<FirebaseAppletConfig>;
+    if (!raw.projectId || !raw.firestoreDatabaseId || !raw.apiKey) return null;
+    return {
+      projectId: raw.projectId,
+      firestoreDatabaseId: raw.firestoreDatabaseId,
+      apiKey: raw.apiKey,
+    };
   } catch (err) {
-    console.error('Failed to persist licenses:', err);
+    console.error('Failed to read firebase-applet-config.json:', err);
+    return null;
   }
+}
+
+const FB_CONFIG = loadFirebaseConfig();
+const FS_DOC_ROOT = FB_CONFIG
+  ? `projects/${FB_CONFIG.projectId}/databases/${FB_CONFIG.firestoreDatabaseId}/documents`
+  : '';
+const FS_BASE_URL = FB_CONFIG
+  ? `https://firestore.googleapis.com/v1/${FS_DOC_ROOT}`
+  : '';
+
+interface FirestoreFieldValue {
+  stringValue?: string;
+  integerValue?: string;
+  doubleValue?: number;
+  timestampValue?: string;
+  booleanValue?: boolean;
+  nullValue?: null;
+}
+
+interface FirestoreDocument {
+  name?: string;
+  fields?: Record<string, FirestoreFieldValue>;
+}
+
+function readFsString(fields: Record<string, FirestoreFieldValue>, key: string): string {
+  const v = fields[key];
+  return typeof v?.stringValue === 'string' ? v.stringValue : '';
+}
+
+function readFsInt(fields: Record<string, FirestoreFieldValue>, key: string): number {
+  const v = fields[key];
+  if (typeof v?.integerValue === 'string') {
+    const n = Number(v.integerValue);
+    return Number.isFinite(n) ? n : 0;
+  }
+  if (typeof v?.doubleValue === 'number' && Number.isFinite(v.doubleValue)) {
+    return Math.floor(v.doubleValue);
+  }
+  return 0;
+}
+
+function readFsTimeMs(fields: Record<string, FirestoreFieldValue>, key: string): number {
+  const v = fields[key];
+  if (typeof v?.timestampValue === 'string') {
+    const parsed = Date.parse(v.timestampValue);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }
+  return readFsInt(fields, key);
+}
+
+function decodeFsLicense(docData: FirestoreDocument): LicenseRecord | null {
+  const fields = docData.fields;
+  if (!fields) return null;
+  const fallbackId = docData.name ? docData.name.split('/').pop() || '' : '';
+  const deviceId = readFsString(fields, 'deviceId') || fallbackId;
+  if (!deviceId) return null;
+  const rawStatus = readFsString(fields, 'status');
+  const status: LicenseStatus =
+    rawStatus === 'approved' || rawStatus === 'revoked' || rawStatus === 'expired'
+      ? rawStatus
+      : 'pending';
+  const createdAt = readFsTimeMs(fields, 'createdAt');
+  const updatedAt = readFsTimeMs(fields, 'updatedAt') || createdAt;
+  return {
+    deviceId,
+    code: readFsString(fields, 'code'),
+    deviceName: readFsString(fields, 'deviceName') || 'KBOX TV Box',
+    appVersion: readFsString(fields, 'appVersion') || '-',
+    platform: readFsString(fields, 'platform') || 'Android',
+    lanIp: readFsString(fields, 'lanIp'),
+    wanIp: readFsString(fields, 'wanIp'),
+    note: readFsString(fields, 'note'),
+    status,
+    createdAt,
+    lastSeenAt: updatedAt,
+    approvedAt: readFsInt(fields, 'approvedAt'),
+    revokedAt: readFsInt(fields, 'revokedAt'),
+    expiresAt: readFsInt(fields, 'expiresAt'),
+  };
+}
+
+function buildFsHeaders(authHeader?: string): Record<string, string> {
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+  };
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    headers.Authorization = authHeader;
+  }
+  return headers;
+}
+
+function extractBearerHeader(req: express.Request): string | undefined {
+  const h = req.headers.authorization;
+  if (typeof h === 'string' && h.startsWith('Bearer ') && h.length > 10) {
+    return h;
+  }
+  return undefined;
+}
+
+function normalizeDocId(raw: unknown): string {
+  const cleaned = String(raw ?? '')
+    .trim()
+    .replace(/[^a-zA-Z0-9_-]/g, '-')
+    .replace(/-+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 80);
+  if (cleaned.length >= 4) return cleaned;
+  return `box-${cleaned || 'device'}`.slice(0, 80);
 }
 
 function normalizeCode(raw: unknown): string {
@@ -497,18 +604,12 @@ function formatDisplayCode(code: string): string {
   return code;
 }
 
-function generateUniqueCode(existing: LicenseRecord[]): string {
-  const used = new Set(existing.map((r) => r.code));
-  for (let i = 0; i < 100; i++) {
-    const num = crypto.randomInt(100000, 1000000);
-    const code = String(num);
-    if (!used.has(code)) return code;
-  }
-  return String(Date.now()).slice(-6);
+function generateSixDigitCode(): string {
+  return String(crypto.randomInt(100000, 1000000));
 }
 
 function effectiveStatus(rec: LicenseRecord): LicenseStatus {
-  if (rec.status === 'approved' && rec.expiresAt && rec.expiresAt <= Date.now()) {
+  if (rec.status === 'approved' && rec.expiresAt > 0 && rec.expiresAt <= Date.now()) {
     return 'expired';
   }
   return rec.status;
@@ -525,10 +626,156 @@ function toPublicLicense(rec: LicenseRecord) {
     status,
     allowed: status === 'approved',
     displayCode: formatDisplayCode(rec.code),
+    approvedAt: rec.approvedAt > 0 ? rec.approvedAt : null,
+    revokedAt: rec.revokedAt > 0 ? rec.revokedAt : null,
+    expiresAt: rec.expiresAt > 0 ? rec.expiresAt : null,
   };
 }
 
-let licenseStore: LicenseRecord[] = loadLicenses();
+async function fsGetLicense(deviceId: string, authHeader?: string): Promise<LicenseRecord | null> {
+  if (!FB_CONFIG) throw new Error('Firebase chưa được cấu hình.');
+  const url = `${FS_BASE_URL}/licenses/${encodeURIComponent(deviceId)}?key=${encodeURIComponent(FB_CONFIG.apiKey)}`;
+  const res = await fetch(url, { headers: buildFsHeaders(authHeader) });
+  if (res.status === 404) return null;
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    const err = new Error(`Firestore GET HTTP ${res.status}: ${errText}`);
+    (err as Error & { status?: number }).status = res.status;
+    throw err;
+  }
+  const data = (await res.json()) as FirestoreDocument;
+  return decodeFsLicense(data);
+}
+
+async function fsFindLicenseByCode(code: string, authHeader: string): Promise<LicenseRecord | null> {
+  if (!FB_CONFIG) throw new Error('Firebase chưa được cấu hình.');
+  const url = `${FS_BASE_URL}:runQuery?key=${encodeURIComponent(FB_CONFIG.apiKey)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: buildFsHeaders(authHeader),
+    body: JSON.stringify({
+      structuredQuery: {
+        from: [{ collectionId: 'licenses' }],
+        where: {
+          fieldFilter: {
+            field: { fieldPath: 'code' },
+            op: 'EQUAL',
+            value: { stringValue: code },
+          },
+        },
+        limit: 1,
+      },
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    const err = new Error(`Firestore QUERY HTTP ${res.status}: ${errText}`);
+    (err as Error & { status?: number }).status = res.status;
+    throw err;
+  }
+  const rows = (await res.json()) as Array<{ document?: FirestoreDocument }>;
+  const docItem = rows.find((r) => r.document)?.document;
+  return docItem ? decodeFsLicense(docItem) : null;
+}
+
+async function fsCreateLicense(rec: {
+  deviceId: string;
+  code: string;
+  deviceName: string;
+  appVersion: string;
+  platform: string;
+  lanIp: string;
+  wanIp: string;
+  note: string;
+  status: LicenseStatus;
+  approvedAt: number;
+  revokedAt: number;
+  expiresAt: number;
+}, authHeader?: string): Promise<boolean> {
+  if (!FB_CONFIG) throw new Error('Firebase chưa được cấu hình.');
+  const url = `${FS_BASE_URL}:commit?key=${encodeURIComponent(FB_CONFIG.apiKey)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: buildFsHeaders(authHeader),
+    body: JSON.stringify({
+      writes: [
+        {
+          update: {
+            name: `${FS_DOC_ROOT}/licenses/${rec.deviceId}`,
+            fields: {
+              deviceId: { stringValue: rec.deviceId },
+              code: { stringValue: rec.code },
+              deviceName: { stringValue: rec.deviceName },
+              appVersion: { stringValue: rec.appVersion },
+              platform: { stringValue: rec.platform },
+              lanIp: { stringValue: rec.lanIp },
+              wanIp: { stringValue: rec.wanIp },
+              note: { stringValue: rec.note },
+              status: { stringValue: rec.status },
+              approvedAt: { integerValue: String(rec.approvedAt) },
+              revokedAt: { integerValue: String(rec.revokedAt) },
+              expiresAt: { integerValue: String(rec.expiresAt) },
+            },
+          },
+          updateTransforms: [
+            { fieldPath: 'createdAt', setToServerValue: 'REQUEST_TIME' },
+            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+          ],
+          currentDocument: { exists: false },
+        },
+      ],
+    }),
+  });
+  if (res.status === 409) return false;
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    if (
+      res.status === 400 &&
+      (errText.includes('FAILED_PRECONDITION') || errText.includes('ALREADY_EXISTS'))
+    ) {
+      return false;
+    }
+    const err = new Error(`Firestore CREATE HTTP ${res.status}: ${errText}`);
+    (err as Error & { status?: number }).status = res.status;
+    throw err;
+  }
+  return true;
+}
+
+async function fsUpdateLicenseFields(
+  deviceId: string,
+  fields: Record<string, FirestoreFieldValue>,
+  fieldPaths: string[],
+  authHeader: string
+): Promise<void> {
+  if (!FB_CONFIG) throw new Error('Firebase chưa được cấu hình.');
+  const url = `${FS_BASE_URL}:commit?key=${encodeURIComponent(FB_CONFIG.apiKey)}`;
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: buildFsHeaders(authHeader),
+    body: JSON.stringify({
+      writes: [
+        {
+          update: {
+            name: `${FS_DOC_ROOT}/licenses/${deviceId}`,
+            fields,
+          },
+          updateMask: { fieldPaths },
+          updateTransforms: [
+            { fieldPath: 'updatedAt', setToServerValue: 'REQUEST_TIME' },
+          ],
+          currentDocument: { exists: true },
+        },
+      ],
+    }),
+  });
+  if (!res.ok) {
+    const errText = await res.text().catch(() => '');
+    const err = new Error(`Firestore UPDATE HTTP ${res.status}: ${errText}`);
+    (err as Error & { status?: number }).status = res.status;
+    throw err;
+  }
+}
 
 async function startServer() {
   const app = express();
@@ -538,7 +785,7 @@ async function startServer() {
   app.use('/api/license', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET,POST,OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, X-Kbox-Admin');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-Kbox-Admin');
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
     if (req.method === 'OPTIONS') {
       return res.sendStatus(204);
@@ -548,11 +795,15 @@ async function startServer() {
   app.use('/api/license', express.json({ limit: '256kb' }));
 
   app.post('/api/license/register', async (req, res) => {
+    if (!FB_CONFIG) {
+      return res.status(503).json({ error: 'Cơ sở dữ liệu đám mây chưa được cấu hình.' });
+    }
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const deviceId = sanitizeText(body.deviceId, 80);
-    if (!deviceId) {
+    const rawDeviceId = sanitizeText(body.deviceId, 80);
+    if (!rawDeviceId) {
       return res.status(400).json({ error: 'Thiếu mã định danh thiết bị (deviceId).' });
     }
+    const deviceId = normalizeDocId(rawDeviceId);
     const deviceName = sanitizeText(body.deviceName, 80) || 'KBOX TV Box';
     const appVersion = sanitizeText(body.appVersion, 32) || '3.68.9';
     const platform = sanitizeText(body.platform, 40) || 'Android';
@@ -561,17 +812,17 @@ async function startServer() {
       .split(',')[0]
       .trim()
       .replace(/^::ffff:/, '');
-    const wanIp = sanitizeText(body.wanIp, 64) || clientIpHeader;
-    const now = Date.now();
+    const wanIp = (sanitizeText(body.wanIp, 64) || clientIpHeader).slice(0, 64);
 
-    let rec = licenseStore.find((r) => r.deviceId === deviceId);
-    if (!rec) {
+    try {
+      const existing = await fsGetLicense(deviceId);
+      if (existing) {
+        return res.json(toPublicLicense(existing));
+      }
+
       const requestedCode = normalizeCode(body.code);
-      const code =
-        requestedCode && !licenseStore.some((r) => r.code === requestedCode)
-          ? requestedCode
-          : generateUniqueCode(licenseStore);
-      rec = {
+      const code = requestedCode.length >= 4 ? requestedCode : generateSixDigitCode();
+      const created = await fsCreateLicense({
         deviceId,
         code,
         deviceName,
@@ -581,63 +832,127 @@ async function startServer() {
         wanIp,
         note: '',
         status: 'pending',
-        createdAt: now,
-        lastSeenAt: now,
-        approvedAt: null,
-        revokedAt: null,
-        expiresAt: null,
-      };
-      licenseStore.push(rec);
-    } else {
-      rec.lastSeenAt = now;
-      if (body.deviceName) rec.deviceName = deviceName;
-      if (body.appVersion) rec.appVersion = appVersion;
-      if (body.platform) rec.platform = platform;
-      if (lanIp) rec.lanIp = lanIp;
-      if (wanIp) rec.wanIp = wanIp;
-      rec.status = effectiveStatus(rec);
+        approvedAt: 0,
+        revokedAt: 0,
+        expiresAt: 0,
+      });
+
+      if (!created) {
+        const raced = await fsGetLicense(deviceId);
+        if (raced) return res.json(toPublicLicense(raced));
+      }
+
+      const now = Date.now();
+      return res.json(
+        toPublicLicense({
+          deviceId,
+          code,
+          deviceName,
+          appVersion,
+          platform,
+          lanIp,
+          wanIp,
+          note: '',
+          status: 'pending',
+          createdAt: now,
+          lastSeenAt: now,
+          approvedAt: 0,
+          revokedAt: 0,
+          expiresAt: 0,
+        })
+      );
+    } catch (err) {
+      console.error('License register error:', err);
+      return res.status(502).json({ error: 'Không kết nối được cơ sở dữ liệu đám mây.' });
     }
-    saveLicenses(licenseStore);
-    res.json(toPublicLicense(rec));
   });
 
-  app.get('/api/license/check', (req, res) => {
-    const deviceId = sanitizeText(req.query.deviceId, 80);
+  app.get('/api/license/check', async (req, res) => {
+    if (!FB_CONFIG) {
+      return res.status(503).json({ error: 'Cơ sở dữ liệu đám mây chưa được cấu hình.' });
+    }
+    const rawDeviceId = sanitizeText(req.query.deviceId, 80);
     const code = normalizeCode(req.query.code);
-    if (!deviceId && !code) {
+    if (!rawDeviceId && !code) {
       return res.status(400).json({ error: 'Thiếu deviceId hoặc code.' });
     }
-    const rec =
-      (deviceId ? licenseStore.find((r) => r.deviceId === deviceId) : undefined) ||
-      (code ? licenseStore.find((r) => r.code === code) : undefined);
-    if (!rec) {
-      return res.json({ found: false, allowed: false, status: 'pending' });
+
+    try {
+      let rec: LicenseRecord | null = null;
+      const bearer = extractBearerHeader(req);
+      if (rawDeviceId) {
+        rec = await fsGetLicense(normalizeDocId(rawDeviceId), bearer);
+      } else if (code && bearer) {
+        rec = await fsFindLicenseByCode(code, bearer);
+      } else {
+        return res.status(400).json({ error: 'Cần truyền deviceId để kiểm tra trạng thái.' });
+      }
+
+      if (!rec) {
+        return res.json({ found: false, allowed: false, status: 'pending' });
+      }
+      return res.json({ found: true, ...toPublicLicense(rec) });
+    } catch (err) {
+      console.error('License check error:', err);
+      return res.status(502).json({ error: 'Không kiểm tra được trạng thái từ đám mây.' });
     }
-    rec.lastSeenAt = Date.now();
-    rec.status = effectiveStatus(rec);
-    saveLicenses(licenseStore);
-    res.json({ found: true, ...toPublicLicense(rec) });
   });
 
-  app.get('/api/license/devices', (_req, res) => {
-    const rank: Record<LicenseStatus, number> = {
-      pending: 0,
-      approved: 1,
-      expired: 2,
-      revoked: 3,
-    };
-    const list = licenseStore
-      .map(toPublicLicense)
-      .sort((a, b) => {
-        const diff = rank[a.status] - rank[b.status];
-        return diff !== 0 ? diff : b.lastSeenAt - a.lastSeenAt;
+  app.get('/api/license/devices', async (req, res) => {
+    if (!FB_CONFIG) {
+      return res.status(503).json({ error: 'Cơ sở dữ liệu đám mây chưa được cấu hình.' });
+    }
+    const bearer = extractBearerHeader(req);
+    if (!bearer) {
+      return res.status(401).json({
+        error: 'Cần đăng nhập tài khoản quản trị (Google) qua trang /access để xem danh sách thiết bị.',
       });
-    res.json({ devices: list, serverTime: Date.now() });
+    }
+
+    try {
+      const url = `${FS_BASE_URL}/licenses?pageSize=100&key=${encodeURIComponent(FB_CONFIG.apiKey)}`;
+      const fsRes = await fetch(url, { headers: buildFsHeaders(bearer) });
+      if (fsRes.status === 401 || fsRes.status === 403) {
+        return res.status(fsRes.status).json({ error: 'Tài khoản không có quyền quản trị danh sách thiết bị.' });
+      }
+      if (!fsRes.ok) {
+        throw new Error(`Firestore LIST HTTP ${fsRes.status}`);
+      }
+      const payload = (await fsRes.json()) as { documents?: FirestoreDocument[] };
+      const rank: Record<LicenseStatus, number> = {
+        pending: 0,
+        approved: 1,
+        expired: 2,
+        revoked: 3,
+      };
+      const list = (payload.documents ?? [])
+        .map(decodeFsLicense)
+        .filter((d): d is LicenseRecord => d !== null)
+        .map(toPublicLicense)
+        .sort((a, b) => {
+          const diff = rank[a.status] - rank[b.status];
+          return diff !== 0 ? diff : b.lastSeenAt - a.lastSeenAt;
+        });
+      return res.json({ devices: list, serverTime: Date.now() });
+    } catch (err) {
+      console.error('License list error:', err);
+      return res.status(502).json({ error: 'Không tải được danh sách thiết bị từ đám mây.' });
+    }
   });
 
-  app.post('/api/license/grant', (req, res) => {
+  app.post('/api/license/grant', async (req, res) => {
+    if (!FB_CONFIG) {
+      return res.status(503).json({ error: 'Cơ sở dữ liệu đám mây chưa được cấu hình.' });
+    }
+    const bearer = extractBearerHeader(req);
+    if (!bearer) {
+      return res.status(401).json({
+        error: 'Cần đăng nhập tài khoản quản trị (Google) qua trang /access để cấp quyền.',
+      });
+    }
+
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const deviceId = sanitizeText(body.deviceId, 80);
+    const rawDeviceId = sanitizeText(body.deviceId, 80);
     const code = normalizeCode(body.code);
     const rawDuration = Number(body.durationDays ?? 0);
     const durationDays =
@@ -648,77 +963,200 @@ async function startServer() {
     const deviceName =
       body.deviceName !== undefined ? sanitizeText(body.deviceName, 80) : undefined;
 
-    if (!deviceId && !code) {
+    if (!rawDeviceId && !code) {
       return res.status(400).json({ error: 'Vui lòng nhập mã kích hoạt cần cấp quyền.' });
     }
 
     const now = Date.now();
-    let rec =
-      (deviceId ? licenseStore.find((r) => r.deviceId === deviceId) : undefined) ||
-      (code ? licenseStore.find((r) => r.code === code) : undefined);
+    const expiresAt = durationDays > 0 ? now + durationDays * 86400_000 : 0;
 
-    if (!rec) {
-      if (!code || code.length < 4) {
-        return res.status(404).json({ error: 'Không tìm thấy thiết bị với mã kích hoạt này.' });
+    try {
+      let existing: LicenseRecord | null = null;
+      if (rawDeviceId) {
+        existing = await fsGetLicense(normalizeDocId(rawDeviceId), bearer);
       }
-      rec = {
-        deviceId: `pre-${code}-${now}`,
-        code,
-        deviceName: deviceName || `KBOX Box (${formatDisplayCode(code)})`,
-        appVersion: '-',
-        platform: 'Pre-approved',
-        lanIp: '',
-        wanIp: '',
-        note: note ?? '',
-        status: 'approved',
-        createdAt: now,
-        lastSeenAt: now,
-        approvedAt: now,
-        revokedAt: null,
-        expiresAt: durationDays > 0 ? now + durationDays * 86400_000 : null,
-      };
-      licenseStore.push(rec);
-    } else {
-      rec.status = 'approved';
-      rec.approvedAt = now;
-      rec.revokedAt = null;
-      rec.expiresAt = durationDays > 0 ? now + durationDays * 86400_000 : null;
-      if (note !== undefined) rec.note = note;
-      if (deviceName) rec.deviceName = deviceName;
+      if (!existing && code) {
+        existing = await fsFindLicenseByCode(code, bearer);
+      }
+
+      if (!existing) {
+        if (!code || code.length < 4) {
+          return res.status(404).json({ error: 'Không tìm thấy thiết bị với mã kích hoạt này.' });
+        }
+        const preId = normalizeDocId(`pre-${code}-${now}`);
+        const preName = deviceName || `KBOX Box (${formatDisplayCode(code)})`;
+        const preNote = note ?? '';
+        await fsCreateLicense(
+          {
+            deviceId: preId,
+            code,
+            deviceName: preName,
+            appVersion: '-',
+            platform: 'Pre-approved',
+            lanIp: '',
+            wanIp: '',
+            note: preNote,
+            status: 'approved',
+            approvedAt: now,
+            revokedAt: 0,
+            expiresAt,
+          },
+          bearer
+        );
+        return res.json(
+          toPublicLicense({
+            deviceId: preId,
+            code,
+            deviceName: preName,
+            appVersion: '-',
+            platform: 'Pre-approved',
+            lanIp: '',
+            wanIp: '',
+            note: preNote,
+            status: 'approved',
+            createdAt: now,
+            lastSeenAt: now,
+            approvedAt: now,
+            revokedAt: 0,
+            expiresAt,
+          })
+        );
+      }
+
+      const nextNote = note !== undefined ? note : existing.note;
+      const nextName = deviceName || existing.deviceName;
+      await fsUpdateLicenseFields(
+        existing.deviceId,
+        {
+          status: { stringValue: 'approved' },
+          approvedAt: { integerValue: String(now) },
+          revokedAt: { integerValue: '0' },
+          expiresAt: { integerValue: String(expiresAt) },
+          note: { stringValue: nextNote },
+          deviceName: { stringValue: nextName },
+        },
+        ['status', 'approvedAt', 'revokedAt', 'expiresAt', 'note', 'deviceName'],
+        bearer
+      );
+
+      return res.json(
+        toPublicLicense({
+          ...existing,
+          status: 'approved',
+          approvedAt: now,
+          revokedAt: 0,
+          expiresAt,
+          note: nextNote,
+          deviceName: nextName,
+          lastSeenAt: now,
+        })
+      );
+    } catch (err) {
+      const status = (err as Error & { status?: number }).status;
+      if (status === 401 || status === 403) {
+        return res.status(status).json({ error: 'Tài khoản không có quyền cấp phép thiết bị.' });
+      }
+      console.error('License grant error:', err);
+      return res.status(502).json({ error: 'Không cấp quyền được lên cơ sở dữ liệu đám mây.' });
     }
-    saveLicenses(licenseStore);
-    res.json(toPublicLicense(rec));
   });
 
-  app.post('/api/license/revoke', (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const deviceId = sanitizeText(body.deviceId, 80);
-    const code = normalizeCode(body.code);
-    const rec =
-      (deviceId ? licenseStore.find((r) => r.deviceId === deviceId) : undefined) ||
-      (code ? licenseStore.find((r) => r.code === code) : undefined);
-    if (!rec) {
-      return res.status(404).json({ error: 'Không tìm thấy thiết bị.' });
+  app.post('/api/license/revoke', async (req, res) => {
+    if (!FB_CONFIG) {
+      return res.status(503).json({ error: 'Cơ sở dữ liệu đám mây chưa được cấu hình.' });
     }
-    rec.status = 'revoked';
-    rec.revokedAt = Date.now();
-    saveLicenses(licenseStore);
-    res.json(toPublicLicense(rec));
+    const bearer = extractBearerHeader(req);
+    if (!bearer) {
+      return res.status(401).json({
+        error: 'Cần đăng nhập tài khoản quản trị (Google) qua trang /access để thu hồi quyền.',
+      });
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawDeviceId = sanitizeText(body.deviceId, 80);
+    const code = normalizeCode(body.code);
+
+    try {
+      let existing: LicenseRecord | null = null;
+      if (rawDeviceId) {
+        existing = await fsGetLicense(normalizeDocId(rawDeviceId), bearer);
+      }
+      if (!existing && code) {
+        existing = await fsFindLicenseByCode(code, bearer);
+      }
+      if (!existing) {
+        return res.status(404).json({ error: 'Không tìm thấy thiết bị.' });
+      }
+      const now = Date.now();
+      await fsUpdateLicenseFields(
+        existing.deviceId,
+        {
+          status: { stringValue: 'revoked' },
+          revokedAt: { integerValue: String(now) },
+        },
+        ['status', 'revokedAt'],
+        bearer
+      );
+      return res.json(
+        toPublicLicense({
+          ...existing,
+          status: 'revoked',
+          revokedAt: now,
+          lastSeenAt: now,
+        })
+      );
+    } catch (err) {
+      const status = (err as Error & { status?: number }).status;
+      if (status === 401 || status === 403) {
+        return res.status(status).json({ error: 'Tài khoản không có quyền thu hồi thiết bị.' });
+      }
+      console.error('License revoke error:', err);
+      return res.status(502).json({ error: 'Không thu hồi được quyền trên đám mây.' });
+    }
   });
 
-  app.post('/api/license/delete', (req, res) => {
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const deviceId = sanitizeText(body.deviceId, 80);
-    const code = normalizeCode(body.code);
-    const before = licenseStore.length;
-    licenseStore = licenseStore.filter(
-      (r) => !(deviceId && r.deviceId === deviceId) && !(code && r.code === code)
-    );
-    if (licenseStore.length === before) {
-      return res.status(404).json({ error: 'Không tìm thấy thiết bị.' });
+  app.post('/api/license/delete', async (req, res) => {
+    if (!FB_CONFIG) {
+      return res.status(503).json({ error: 'Cơ sở dữ liệu đám mây chưa được cấu hình.' });
     }
-    saveLicenses(licenseStore);
-    res.json({ ok: true });
+    const bearer = extractBearerHeader(req);
+    if (!bearer) {
+      return res.status(401).json({
+        error: 'Cần đăng nhập tài khoản quản trị (Google) qua trang /access để xóa thiết bị.',
+      });
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const rawDeviceId = sanitizeText(body.deviceId, 80);
+    const code = normalizeCode(body.code);
+
+    try {
+      let existing: LicenseRecord | null = null;
+      if (rawDeviceId) {
+        existing = await fsGetLicense(normalizeDocId(rawDeviceId), bearer);
+      }
+      if (!existing && code) {
+        existing = await fsFindLicenseByCode(code, bearer);
+      }
+      if (!existing) {
+        return res.status(404).json({ error: 'Không tìm thấy thiết bị.' });
+      }
+      const url = `${FS_BASE_URL}/licenses/${encodeURIComponent(existing.deviceId)}?key=${encodeURIComponent(FB_CONFIG.apiKey)}`;
+      const fsRes = await fetch(url, {
+        method: 'DELETE',
+        headers: buildFsHeaders(bearer),
+      });
+      if (fsRes.status === 401 || fsRes.status === 403) {
+        return res.status(fsRes.status).json({ error: 'Tài khoản không có quyền xóa thiết bị.' });
+      }
+      if (!fsRes.ok && fsRes.status !== 404) {
+        throw new Error(`Firestore DELETE HTTP ${fsRes.status}`);
+      }
+      return res.json({ ok: true });
+    } catch (err) {
+      console.error('License delete error:', err);
+      return res.status(502).json({ error: 'Không xóa được thiết bị trên đám mây.' });
+    }
   });
 
   app.get('/api/youtube/search', async (req, res) => {

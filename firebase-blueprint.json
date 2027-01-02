@@ -1,0 +1,129 @@
+{
+  "entities": {
+    "LicenseDevice": {
+      "title": "LicenseDevice",
+      "description": "Remote KBOX TV Box activation record and access permission state.",
+      "type": "object",
+      "properties": {
+        "deviceId": {
+          "type": "string",
+          "description": "Normalized unique device identifier matching the document ID.",
+          "minLength": 4,
+          "maxLength": 80,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "code": {
+          "type": "string",
+          "description": "6-character alphanumeric activation code shown on the TV Box screen.",
+          "minLength": 4,
+          "maxLength": 12,
+          "pattern": "^[A-Z0-9]+$"
+        },
+        "deviceName": {
+          "type": "string",
+          "description": "Display label for the TV Box.",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "appVersion": {
+          "type": "string",
+          "description": "KBOX app version reported by the Box.",
+          "maxLength": 32
+        },
+        "platform": {
+          "type": "string",
+          "description": "Device platform such as Android TV 7+, Android 4.3-5.x, or Web TV Box.",
+          "maxLength": 40
+        },
+        "lanIp": {
+          "type": "string",
+          "description": "Optional local LAN IP address.",
+          "maxLength": 48
+        },
+        "wanIp": {
+          "type": "string",
+          "description": "Optional public IP address.",
+          "maxLength": 64
+        },
+        "note": {
+          "type": "string",
+          "description": "Optional admin note such as customer or karaoke room name.",
+          "maxLength": 160
+        },
+        "status": {
+          "type": "string",
+          "description": "Current access state of the device.",
+          "enum": ["pending", "approved", "revoked", "expired"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the device first registered."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the latest update."
+        },
+        "approvedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when access was granted, or 0 when never granted."
+        },
+        "revokedAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when access was revoked, or 0 when not revoked."
+        },
+        "expiresAt": {
+          "type": "number",
+          "description": "Epoch milliseconds when access expires, or 0 for lifetime access."
+        }
+      },
+      "required": [
+        "deviceId",
+        "code",
+        "deviceName",
+        "appVersion",
+        "platform",
+        "lanIp",
+        "wanIp",
+        "note",
+        "status",
+        "createdAt",
+        "updatedAt",
+        "approvedAt",
+        "revokedAt",
+        "expiresAt"
+      ]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Trusted administrator marker document keyed by Firebase Auth UID.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["admin"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/licenses/{deviceId}": {
+      "schema": {
+        "$ref": "#/entities/LicenseDevice"
+      },
+      "description": "Remote KBOX TV Box activation codes and access grants."
+    },
+    "/admins/{uid}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Read-only trusted admin directory keyed by Firebase Auth UID."
+    }
+  }
+}

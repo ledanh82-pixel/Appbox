@@ -551,52 +551,210 @@ class MainActivity : AppCompatActivity() {
             .show()
     }
 
-    private fun checkLicenseWithServer(isManual: Boolean) {
-        val base = getLicenseServerUrl()
-        val deviceId = getOrCreateMacDeviceId()
-        val deviceName = getPosterPrefs().getString("device_name", "KBOX Karaoke TV").orEmpty().ifBlank { "KBOX Karaoke TV" }
-        val cachedCode = getPosterPrefs().getString("license_code_cached", "").orEmpty()
-        val lanIp = runCatching { getLocalLanIp() }.getOrDefault("")
-        uiScope.launch {
-            if (isManual) tvActStatus.text = "Đang kiểm tra với máy chủ..."
-            val respJson = withContext(Dispatchers.IO) {
-                runCatching {
-                    val conn = (URL("$base/api/license/register").openConnection() as HttpURLConnection).apply {
-                        requestMethod = "POST"
-                        connectTimeout = 5000
-                        readTimeout = 7000
-                        doOutput = true
-                        setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                    }
-                    try {
-                        val payload = JSONObject()
-                            .put("deviceId", deviceId)
-                            .put("deviceName", deviceName)
-                            .put("appVersion", "3.68.9")
-                            .put("platform", "Android TV 7+")
-                            .put("lanIp", lanIp)
-                            .put("code", cachedCode)
-                        conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
-                        if (conn.responseCode !in 200..299) null
-                        else conn.inputStream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
-                    } finally {
-                        conn.disconnect()
-                    }
-                }.getOrNull()
+    private val firestoreDocRoot =
+        "projects/gen-lang-client-0888749815/databases/ai-studio-karaokeboxstudio-1061ce96-fc5b-463e-83c4-b85fafd944fe/documents"
+    private val firestoreBaseUrl = "https://firestore.googleapis.com/v1/$firestoreDocRoot"
+    private val firestoreApiKey = "AIzaSyDtJgbR9tnhMc3ynR05O32Aw9xy03jwXgc"
+
+    private fun normalizeFirestoreDocId(raw: String): String {
+        val cleaned = raw.trim()
+            .replace(Regex("[^a-zA-Z0-9_-]"), "-")
+            .replace(Regex("-+"), "-")
+            .trim('-')
+            .take(80)
+        return if (cleaned.length >= 4) cleaned else "box-${cleaned.ifEmpty { "device" }}".take(80)
+    }
+
+    private fun generateLocalSixDigitCode(): String {
+        val num = 100000 + java.util.Random().nextInt(900000)
+        return num.toString()
+    }
+
+    private fun formatSixDigitCode(code: String): String {
+        return if (code.length == 6 && code.all { it.isDigit() }) {
+            "${code.substring(0, 3)} ${code.substring(3)}"
+        } else code
+    }
+
+    private fun readFsString(fields: JSONObject, key: String): String {
+        return fields.optJSONObject(key)?.optString("stringValue", "").orEmpty()
+    }
+
+    private fun readFsInt(fields: JSONObject, key: String): Long {
+        val obj = fields.optJSONObject(key) ?: return 0L
+        val str = obj.optString("integerValue", "")
+        return str.toLongOrNull() ?: obj.optLong("doubleValue", 0L)
+    }
+
+    private fun checkLicenseViaFirestore(
+        docId: String,
+        deviceName: String,
+        lanIp: String,
+        initialCode: String
+    ): JSONObject? {
+        val safeCode = initialCode.uppercase().replace(Regex("[^A-Z0-9]"), "").take(12)
+            .let { if (it.length >= 4) it else generateLocalSixDigitCode() }
+        val safeName = deviceName.trim().take(80).ifBlank { "KBOX Karaoke TV" }
+        val safeLanIp = lanIp.trim().take(48)
+        val encodedId = java.net.URLEncoder.encode(docId, "UTF-8")
+        val getUrl = "$firestoreBaseUrl/licenses/$encodedId?key=$firestoreApiKey"
+
+        val getConn = (URL(getUrl).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 6000
+            readTimeout = 8000
+        }
+        val getResult: Pair<Int, String> = try {
+            val code = getConn.responseCode
+            val stream = if (code in 200..299) getConn.inputStream else getConn.errorStream
+            val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
+            code to body
+        } finally {
+            getConn.disconnect()
+        }
+
+        if (getResult.first == 200 && getResult.second.isNotBlank()) {
+            val docObj = JSONObject(getResult.second)
+            val fields = docObj.optJSONObject("fields") ?: return null
+            val code = readFsString(fields, "code").ifBlank { safeCode }
+            val rawStatus = readFsString(fields, "status").ifBlank { "pending" }
+            val expiresAt = readFsInt(fields, "expiresAt")
+            val effectiveStatus = if (rawStatus == "approved" && expiresAt > 0L && expiresAt <= System.currentTimeMillis()) {
+                "expired"
+            } else {
+                rawStatus
             }
-            if (respJson == null) {
-                if (isManual) {
-                    tvActStatus.text = "Chưa kết nối được máy chủ cấp quyền: $base"
+            val allowed = effectiveStatus == "approved"
+            return JSONObject()
+                .put("code", code)
+                .put("displayCode", formatSixDigitCode(code))
+                .put("status", effectiveStatus)
+                .put("allowed", allowed)
+                .put("expiresAt", if (expiresAt > 0L) expiresAt else JSONObject.NULL)
+        }
+
+        if (getResult.first != 404) {
+            return JSONObject().put("_httpError", getResult.first)
+        }
+
+        val fields = JSONObject()
+            .put("deviceId", JSONObject().put("stringValue", docId))
+            .put("code", JSONObject().put("stringValue", safeCode))
+            .put("deviceName", JSONObject().put("stringValue", safeName))
+            .put("appVersion", JSONObject().put("stringValue", "3.68.9"))
+            .put("platform", JSONObject().put("stringValue", "Android TV 7+"))
+            .put("lanIp", JSONObject().put("stringValue", safeLanIp))
+            .put("wanIp", JSONObject().put("stringValue", ""))
+            .put("note", JSONObject().put("stringValue", ""))
+            .put("status", JSONObject().put("stringValue", "pending"))
+            .put("approvedAt", JSONObject().put("integerValue", "0"))
+            .put("revokedAt", JSONObject().put("integerValue", "0"))
+            .put("expiresAt", JSONObject().put("integerValue", "0"))
+
+        val updateTransforms = org.json.JSONArray()
+            .put(JSONObject().put("fieldPath", "createdAt").put("setToServerValue", "REQUEST_TIME"))
+            .put(JSONObject().put("fieldPath", "updatedAt").put("setToServerValue", "REQUEST_TIME"))
+
+        val writeObj = JSONObject()
+            .put("update", JSONObject()
+                .put("name", "$firestoreDocRoot/licenses/$docId")
+                .put("fields", fields))
+            .put("updateTransforms", updateTransforms)
+            .put("currentDocument", JSONObject().put("exists", false))
+
+        val commitPayload = JSONObject().put("writes", org.json.JSONArray().put(writeObj))
+        val commitConn = (URL("$firestoreBaseUrl:commit?key=$firestoreApiKey").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 6000
+            readTimeout = 8000
+            doOutput = true
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        val commitCode = try {
+            commitConn.outputStream.use { it.write(commitPayload.toString().toByteArray(Charsets.UTF_8)) }
+            commitConn.responseCode
+        } finally {
+            commitConn.disconnect()
+        }
+
+        if (commitCode !in 200..299) {
+            return JSONObject().put("_httpError", commitCode)
+        }
+
+        return JSONObject()
+            .put("code", safeCode)
+            .put("displayCode", formatSixDigitCode(safeCode))
+            .put("status", "pending")
+            .put("allowed", false)
+            .put("expiresAt", JSONObject.NULL)
+    }
+
+    private fun checkLicenseWithServer(isManual: Boolean) {
+        val prefs = getPosterPrefs()
+        val base = getLicenseServerUrl()
+        val rawDeviceId = getOrCreateMacDeviceId()
+        val docId = normalizeFirestoreDocId(rawDeviceId)
+        val deviceName = prefs.getString("device_name", "KBOX Karaoke TV").orEmpty().ifBlank { "KBOX Karaoke TV" }
+        var cachedCode = prefs.getString("license_code_cached", "").orEmpty()
+        if (cachedCode.isBlank()) {
+            cachedCode = generateLocalSixDigitCode()
+            prefs.edit().putString("license_code_cached", cachedCode).apply()
+        }
+        tvActCode.text = formatSixDigitCode(cachedCode)
+        val lanIp = runCatching { getLocalLanIp() }.getOrDefault("")
+        val useCustomServer = base != defaultLicenseServerUrl && !base.contains("ais-pre-")
+
+        uiScope.launch {
+            if (isManual) tvActStatus.text = "Đang kiểm tra với cơ sở dữ liệu đám mây..."
+            val respJson = withContext(Dispatchers.IO) {
+                if (useCustomServer) {
+                    runCatching {
+                        val conn = (URL("$base/api/license/register").openConnection() as HttpURLConnection).apply {
+                            requestMethod = "POST"
+                            connectTimeout = 5000
+                            readTimeout = 7000
+                            doOutput = true
+                            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+                        }
+                        try {
+                            val payload = JSONObject()
+                                .put("deviceId", rawDeviceId)
+                                .put("deviceName", deviceName)
+                                .put("appVersion", "3.68.9")
+                                .put("platform", "Android TV 7+")
+                                .put("lanIp", lanIp)
+                                .put("code", cachedCode)
+                            conn.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+                            if (conn.responseCode !in 200..299) null
+                            else conn.inputStream.bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+                        } finally {
+                            conn.disconnect()
+                        }
+                    }.getOrNull() ?: runCatching {
+                        checkLicenseViaFirestore(docId, deviceName, lanIp, cachedCode)
+                    }.getOrNull()
+                } else {
+                    runCatching {
+                        checkLicenseViaFirestore(docId, deviceName, lanIp, cachedCode)
+                    }.getOrNull()
+                }
+            }
+            if (respJson == null || respJson.has("_httpError")) {
+                val errCode = respJson?.optInt("_httpError", 0) ?: 0
+                tvActStatus.text = if (errCode > 0) {
+                    "Chưa đồng bộ được đám mây (HTTP $errCode). Bấm Kiểm tra lại."
+                } else {
+                    "Chưa kết nối được Internet / Cloud Firestore."
                 }
                 return@launch
             }
-            val code = respJson.optString("code")
-            val displayCode = respJson.optString("displayCode", code)
+            val code = respJson.optString("code").ifBlank { cachedCode }
+            val displayCode = respJson.optString("displayCode", formatSixDigitCode(code))
             val status = respJson.optString("status", "pending")
             val allowed = respJson.optBoolean("allowed", false)
             val expiresAt = if (respJson.isNull("expiresAt")) 0L else respJson.optLong("expiresAt", 0L)
 
-            getPosterPrefs().edit()
+            prefs.edit()
                 .putString("license_code_cached", code)
                 .putBoolean("license_approved_cached", allowed)
                 .putLong("license_expires_at", expiresAt)
@@ -620,7 +778,7 @@ class MainActivity : AppCompatActivity() {
                 tvActStatus.text = when (status) {
                     "revoked" -> "Thiết bị đã bị khóa từ Quản lý cấp quyền."
                     "expired" -> "Gói sử dụng đã hết hạn. Vui lòng gia hạn."
-                    else -> "Đang chờ cấp quyền từ Quản lý truy cập..."
+                    else -> "Đã đồng bộ đám mây · Đang chờ cấp quyền..."
                 }
             }
         }
